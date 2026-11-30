@@ -1,0 +1,93 @@
+package com.udyneos.agentsoffice.data
+
+import org.json.JSONObject
+
+enum class AgentState(val label: String, val emoji: String) {
+    IDLE("Santai", "🙂"),
+    WALKING("Berjalan", "🚶"),
+    READING("Membaca", "📖"),
+    THINKING("Berpikir", "🤔"),
+    WRITING("Menulis", "✍️"),
+    WAITING("Menunggu jawaban", "💬"),
+    DONE("Selesai", "✅"),
+    ERROR("Error", "⚠️");
+
+    val busy: Boolean get() = this == WALKING || this == READING || this == THINKING || this == WRITING
+}
+
+data class AgentConfig(
+    val id: String,
+    val name: String,
+    val role: String,
+    val room: String,
+    val emoji: String,
+    val prompt: String,
+    val color: Long,
+    val provider: String? = null,
+    val model: String? = null,
+    val enabled: Boolean = true,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id); put("name", name); put("role", role); put("room", room)
+        put("emoji", emoji); put("prompt", prompt); put("color", color)
+        put("provider", provider ?: JSONObject.NULL)
+        put("model", model ?: JSONObject.NULL)
+        put("enabled", enabled)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = AgentConfig(
+            id = o.getString("id"),
+            name = o.getString("name"),
+            role = o.optString("role"),
+            room = o.optString("room"),
+            emoji = o.optString("emoji", "🙂"),
+            prompt = o.optString("prompt"),
+            color = o.optLong("color", 0xFF6750A4),
+            provider = if (o.isNull("provider")) null else o.optString("provider").ifBlank { null },
+            model = if (o.isNull("model")) null else o.optString("model").ifBlank { null },
+            enabled = o.optBoolean("enabled", true),
+        )
+    }
+}
+
+data class AgentRuntime(
+    val state: AgentState = AgentState.IDLE,
+    val message: String = "",
+    val task: String = "",
+)
+
+data class ProgressEvent(val time: Long, val agentId: String, val agentName: String, val text: String)
+
+data class Draft(
+    val id: String,
+    val agentId: String,
+    val agentName: String,
+    val title: String,
+    val task: String,
+    val content: String,
+    val skill: String?,
+    val provider: String,
+    val createdAt: Long,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id); put("agentId", agentId); put("agentName", agentName)
+        put("title", title); put("task", task); put("content", content)
+        put("skill", skill ?: JSONObject.NULL); put("provider", provider)
+        put("createdAt", createdAt)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = Draft(
+            id = o.getString("id"),
+            agentId = o.optString("agentId"),
+            agentName = o.optString("agentName"),
+            title = o.optString("title"),
+            task = o.optString("task"),
+            content = o.optString("content"),
+            skill = if (o.isNull("skill")) null else o.optString("skill"),
+            provider = o.optString("provider"),
+            createdAt = o.optLong("createdAt"),
+        )
+    }
+}

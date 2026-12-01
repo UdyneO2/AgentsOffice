@@ -6,7 +6,7 @@ import java.io.File
 
 /** Penyimpanan JSON sederhana di filesDir. */
 class Store(ctx: Context) {
-    private val agentsFile = File(ctx.filesDir, "agents.json")
+    private val agentsFile = File(ctx.filesDir, "agents_v2.json")
     private val draftsFile = File(ctx.filesDir, "drafts.json")
 
     fun loadAgents(): List<AgentConfig> = runCatching {

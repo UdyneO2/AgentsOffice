@@ -3,6 +3,7 @@ package com.udyneos.agentsoffice.engine
 import com.udyneos.agentsoffice.data.AgentConfig
 import com.udyneos.agentsoffice.data.AgentRuntime
 import com.udyneos.agentsoffice.data.AgentState
+import com.udyneos.agentsoffice.data.Defaults
 import com.udyneos.agentsoffice.data.Draft
 import com.udyneos.agentsoffice.data.Prefs
 import com.udyneos.agentsoffice.data.ProgressEvent
@@ -11,22 +12,26 @@ import com.udyneos.agentsoffice.llm.LlmClient
 import com.udyneos.agentsoffice.llm.Msg
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
+import kotlin.math.abs
 
 /**
  * Menjalankan tugas agen dan memancarkan state + teks progres singkat.
- * Scene 3D membaca [runtime]; kolom input membaca [questions] untuk sesi interaktif.
+ * Scene 3D membaca [runtime]; kolom input membaca [questions] untuk sesi interaktif;
+ * Dashboard dan 3D membaca [pipeline] untuk rantai /pipeline.
  * Semua fungsi publik dipanggil dari main thread (viewModelScope).
  */
 class AgentEngine(
     private val prefs: Prefs,
     private val store: Store,
     private val scope: CoroutineScope,
+    private val knowledge: Knowledge,
 ) {
     /** Sesi tanya-jawab interaktif (/grill-me, /grilling) per agen. */
     private class Session(val skill: Skill, val topic: String, val input: String, val msgs: MutableList<Msg>) {
@@ -48,14 +53,32 @@ class AgentEngine(
     private val _questions = MutableStateFlow<Map<String, String>>(emptyMap())
     val questions: StateFlow<Map<String, String>> = _questions
 
+    private val _pipeline = MutableStateFlow<PipelineStatus?>(null)
+    val pipeline: StateFlow<PipelineStatus?> = _pipeline
+
+    private var pipelineJob: Job? = null
+    private var pipelineAgents: Set<String> = emptySet()
+
+    /** Daftar agen terkini (urutan = urutan ruangan). Diisi AppViewModel. */
+    var agentsProvider: () -> List<AgentConfig> = { emptyList() }
+
     /** Dipanggil setiap draft baru tersimpan (dipakai untuk auto-export /google-workspace). */
     var onDraftReady: ((Draft) -> Unit)? = null
 
     fun isBusy(agentId: String) = _runtime.value[agentId]?.state?.busy == true
 
     fun submit(agent: AgentConfig, input: String) {
-        if (isBusy(agent.id) || input.isBlank()) return
+        if (input.isBlank()) return
         val parsed = Skill.parse(input)
+        if (parsed.skill == Skill.PIPELINE) {
+            startPipeline(parsed.task)
+            return
+        }
+        if (isBusy(agent.id)) return
+        if (agent.id in pipelineAgents) {
+            note("${agent.name} sedang dipakai pipeline")
+            return
+        }
         // Perintah slash baru membatalkan sesi yang sedang berjalan.
         if (parsed.skill != null) clearSession(agent.id)
         val session = sessions[agent.id]
@@ -93,7 +116,118 @@ class AgentEngine(
         store.saveDrafts(_drafts.value)
     }
 
-    // ---- alur ----
+    // ---- pipeline ----
+
+    /** Menjalankan semua agen berurutan; output tiap agen menjadi bahan agen berikutnya. */
+    fun startPipeline(idea: String) {
+        if (idea.isBlank()) {
+            note("Isi ide setelah /pipeline, contoh: /pipeline reel tentang harga freelance")
+            return
+        }
+        if (pipelineJob?.isActive == true) {
+            note("Pipeline masih berjalan")
+            return
+        }
+        val agents = agentsProvider()
+        val steps = Pipeline.steps.mapNotNull { st ->
+            agents.firstOrNull { it.id == st.agentId && it.enabled }?.let { st to it }
+        }
+        if (steps.isEmpty()) {
+            note("Tidak ada agen pipeline yang aktif")
+            return
+        }
+        val busy = steps.firstOrNull { (_, a) -> isBusy(a.id) || sessions.containsKey(a.id) }
+        if (busy != null) {
+            note("Pipeline menunggu: ${busy.second.name} masih sibuk")
+            return
+        }
+        pipelineAgents = steps.map { it.second.id }.toSet()
+        pipelineJob = scope.launch { runPipeline(steps, idea) }
+    }
+
+    fun cancelPipeline() {
+        pipelineJob?.cancel()
+    }
+
+    private suspend fun runPipeline(steps: List<Pair<PipelineStep, AgentConfig>>, idea: String) {
+        val outputs = LinkedHashMap<String, String>()
+        var current: AgentConfig? = null
+        try {
+            for ((i, pair) in steps.withIndex()) {
+                val st = pair.first
+                val agent = pair.second
+                current = agent
+                val next = steps.getOrNull(i + 1)?.second
+                _pipeline.value = PipelineStatus(i + 1, steps.size, "${agent.name} · ${st.label}", idea)
+
+                set(agent, AgentState.WALKING, "Berjalan ke meja…", idea)
+                delay(900)
+                set(
+                    agent, AgentState.READING,
+                    if (i == 0) "Membaca idemu" else "Membaca hasil ${steps[i - 1].second.name}", idea,
+                )
+                delay(900)
+                set(agent, AgentState.THINKING, "${st.label}…", idea)
+                var text = LlmClient.generate(prefs, agent, systemFor(agent), st.build(idea, outputs))
+                if (st.clean) {
+                    val r = knowledge.humanizer.clean(text)
+                    text = r.text
+                    if (r.flags.isNotEmpty()) {
+                        text += "\n\n---\nTELL STRUKTURAL YANG MASIH ADA (tulis ulang sendiri):\n" + r.flags.joinToString("\n") { "- $it" }
+                    }
+                }
+                if (st.lint) text += lintFooter(text)
+                outputs[agent.id] = text
+
+                set(agent, AgentState.WRITING, "Menulis draft…", idea)
+                delay(600)
+                saveDraft(agent, idea, "/pipeline", "Pipeline · ${st.label}: ${idea.take(40)}", text)
+
+                set(
+                    agent, AgentState.DONE,
+                    if (next != null) "Menyerahkan ke ${next.name}" else "Pipeline selesai", idea,
+                    handoffTo = next?.id,
+                )
+                delay(handoffMillis(agent, next))
+                settle(agent)
+            }
+            val last = steps.last().second
+            saveDraft(last, idea, "/pipeline", "Paket konten: ${idea.take(50)}", Pipeline.combine(idea, outputs))
+            note("Pipeline selesai. Paket konten ada di tab Draft")
+        } catch (e: CancellationException) {
+            steps.forEach { (_, a) ->
+                if (isBusy(a.id) || _runtime.value[a.id]?.state == AgentState.DONE) {
+                    _runtime.update { it + (a.id to AgentRuntime()) }
+                }
+            }
+            note("Pipeline dibatalkan")
+            throw e
+        } catch (e: Exception) {
+            current?.let { fail(it, idea, e) }
+            note("Pipeline berhenti: ${e.message}")
+        } finally {
+            _pipeline.value = null
+            pipelineAgents = emptySet()
+        }
+    }
+
+    /** Perkiraan waktu jalan ke meja agen berikutnya (lewat lorong), agar serah-terima terlihat di 3D. */
+    private fun handoffMillis(from: AgentConfig, to: AgentConfig?): Long {
+        if (to == null) return 2500
+        val list = agentsProvider()
+        val a = list.indexOfFirst { it.id == from.id }.coerceAtLeast(0)
+        val b = list.indexOfFirst { it.id == to.id }.coerceAtLeast(0)
+        val dist = 5.1f + abs((a % COLS) - (b % COLS)) * 8f + 5.1f
+        return ((dist / 5f + 0.8f) * 1000f).toLong()
+    }
+
+    private fun lintFooter(text: String): String {
+        val caption = text.substringAfter(Pipeline.CAPTION_MARK, "").substringBefore(Pipeline.STORY_MARK).trim()
+        if (caption.isBlank()) return ""
+        return "\n\n---\nLINT LOKAL CAPTION\n" + CaptionLint.report(caption)
+    }
+
+    // ---- alur satu agen ----
 
     private suspend fun start(agent: AgentConfig, input: String, parsed: Skill.Companion.Parsed) {
         val skill = parsed.skill
@@ -182,6 +316,15 @@ class AgentEngine(
         set(agent, AgentState.WRITING, "Menulis draft…", input)
         delay(600)
 
+        val draft = saveDraft(agent, input, skill?.command, title, content)
+        onDraftReady?.invoke(draft)
+
+        set(agent, AgentState.DONE, "Draft selesai", input)
+        delay(2500)
+        settle(agent)
+    }
+
+    private fun saveDraft(agent: AgentConfig, input: String, skillCmd: String?, title: String, content: String): Draft {
         val draft = Draft(
             id = UUID.randomUUID().toString(),
             agentId = agent.id,
@@ -189,17 +332,13 @@ class AgentEngine(
             title = title,
             task = input,
             content = content,
-            skill = skill?.command,
+            skill = skillCmd,
             provider = LlmClient.providerFor(prefs, agent),
             createdAt = System.currentTimeMillis(),
         )
         _drafts.update { listOf(draft) + it }
         store.saveDrafts(_drafts.value)
-        onDraftReady?.invoke(draft)
-
-        set(agent, AgentState.DONE, "Draft selesai", input)
-        delay(2500)
-        settle(agent)
+        return draft
     }
 
     private suspend fun fail(agent: AgentConfig, input: String, e: Exception) {
@@ -234,8 +373,18 @@ class AgentEngine(
         _questions.update { it - agentId }
     }
 
-    private fun systemFor(agent: AgentConfig) =
-        agent.prompt + "\n\nJawab dalam bahasa yang sama dengan permintaan. Langsung ke hasil, tanpa basa-basi."
+    private fun systemFor(agent: AgentConfig): String {
+        val sb = StringBuilder(agent.prompt)
+        val voice = prefs.voice.trim()
+        if (voice.isNotEmpty()) {
+            sb.append("\n\nProfil niche dan suara pengguna (ikuti, jangan salin mentah):\n").append(voice)
+        }
+        if (agent.id in HOOK_AGENTS && knowledge.hooks.isNotBlank()) {
+            sb.append("\n\n26 formula hook Reels (rujuk dengan nomor):\n").append(knowledge.hooks)
+        }
+        sb.append("\n\nJawab dalam bahasa yang sama dengan permintaan pengguna. Langsung ke hasil, tanpa basa-basi.")
+        return sb.toString()
+    }
 
     private fun handoffContext(agent: AgentConfig): String {
         val recent = _drafts.value.filter { it.agentId == agent.id }.take(3)
@@ -250,8 +399,19 @@ class AgentEngine(
         return if (skill != null) "${skill.label}: $base" else base
     }
 
-    private fun set(agent: AgentConfig, state: AgentState, message: String, task: String) {
-        _runtime.update { it + (agent.id to AgentRuntime(state, message, task)) }
+    private fun note(text: String) {
+        val ev = ProgressEvent(System.currentTimeMillis(), "", "Sistem", text.take(160))
+        _feed.update { (listOf(ev) + it).take(100) }
+    }
+
+    private fun set(
+        agent: AgentConfig,
+        state: AgentState,
+        message: String,
+        task: String,
+        handoffTo: String? = null,
+    ) {
+        _runtime.update { it + (agent.id to AgentRuntime(state, message, task, handoffTo)) }
         if (message.isNotBlank()) {
             val ev = ProgressEvent(
                 System.currentTimeMillis(), agent.id, agent.name, "${state.emoji} ${message.take(120)}",
@@ -263,6 +423,8 @@ class AgentEngine(
     companion object {
         private const val SUMMARY_TAG = "RINGKASAN:"
         private const val MAX_ANSWERS = 10
+        private const val COLS = 4
         private const val FINISH_NOW = "Cukup. Tulis \"RINGKASAN:\" sekarang, jangan bertanya lagi."
+        private val HOOK_AGENTS = setOf(Defaults.RISET, Defaults.PLANNER, Defaults.REEL)
     }
 }

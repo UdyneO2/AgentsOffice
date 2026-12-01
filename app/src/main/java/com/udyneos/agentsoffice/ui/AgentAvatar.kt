@@ -8,6 +8,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.udyneos.agentsoffice.data.AgentConfig
 import com.udyneos.agentsoffice.data.AgentState
+import com.udyneos.agentsoffice.office.Looks
 
 /** Avatar 2D beranimasi per state. Phase 2 menggantikannya dengan karakter di scene 3D. */
 @Composable
@@ -58,10 +61,10 @@ fun AgentAvatar(agent: AgentConfig, state: AgentState, size: Dp = 56.dp) {
             modifier = mod
                 .size(size)
                 .clip(CircleShape)
-                .background(Color(agent.color).copy(alpha = if (agent.enabled) 0.9f else 0.35f)),
+                .background(Color(agent.color).copy(alpha = if (agent.enabled) 0.32f else 0.12f)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(agent.emoji, fontSize = (size.value * 0.5f).sp)
+            PixelAgent(Looks.of(agent.look), Modifier.fillMaxSize().padding(size * 0.06f))
         }
         if (state != AgentState.IDLE) {
             Surface(

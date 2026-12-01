@@ -33,6 +33,7 @@ fun SettingsTab(vm: AppViewModel, modifier: Modifier = Modifier) {
     var rUrl by remember { mutableStateOf(p.routerUrl) }
     var rKey by remember { mutableStateOf(p.routerKey) }
     var rModel by remember { mutableStateOf(p.routerModel) }
+    var voice by remember { mutableStateOf(p.voice) }
     var saved by remember { mutableStateOf(false) }
     val google by vm.google.collectAsState()
 
@@ -73,11 +74,21 @@ fun SettingsTab(vm: AppViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth(),
         )
 
+        Text("Profil niche dan suara", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            voice, { voice = it; saved = false }, minLines = 4, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Dipakai semua agen konten") },
+            supportingText = {
+                Text("Isi: apa yang kamu jual dan ke siapa, 3-4 tema, cara bicaramu (kontraksi, kata yang tidak pernah kamu pakai).")
+            },
+        )
+
         Button(
             onClick = {
                 p.provider = provider
                 p.geminiKey = gKey.trim(); p.geminiModel = gModel.trim()
                 p.routerUrl = rUrl.trim(); p.routerKey = rKey.trim(); p.routerModel = rModel.trim()
+                p.voice = voice.trim()
                 saved = true
             },
             modifier = Modifier.fillMaxWidth(),

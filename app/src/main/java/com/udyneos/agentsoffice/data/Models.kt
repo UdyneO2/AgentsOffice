@@ -26,6 +26,8 @@ data class AgentConfig(
     val provider: String? = null,
     val model: String? = null,
     val enabled: Boolean = true,
+    /** Indeks tampilan karakter 0..7 (lihat office/Looks.kt). */
+    val look: Int = 0,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("name", name); put("role", role); put("room", room)
@@ -33,6 +35,7 @@ data class AgentConfig(
         put("provider", provider ?: JSONObject.NULL)
         put("model", model ?: JSONObject.NULL)
         put("enabled", enabled)
+        put("look", look)
     }
 
     companion object {
@@ -47,6 +50,7 @@ data class AgentConfig(
             provider = if (o.isNull("provider")) null else o.optString("provider").ifBlank { null },
             model = if (o.isNull("model")) null else o.optString("model").ifBlank { null },
             enabled = o.optBoolean("enabled", true),
+            look = o.optInt("look", 0),
         )
     }
 }
@@ -55,6 +59,8 @@ data class AgentRuntime(
     val state: AgentState = AgentState.IDLE,
     val message: String = "",
     val task: String = "",
+    /** Saat DONE dalam pipeline: id agen tujuan serah-terima. */
+    val handoffTo: String? = null,
 )
 
 data class ProgressEvent(val time: Long, val agentId: String, val agentName: String, val text: String)

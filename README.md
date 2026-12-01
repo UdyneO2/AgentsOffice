@@ -11,7 +11,8 @@ diteruskan ke agen yang tepat.
 |-------|-----|--------|
 | 1 | Core, provider Gemini + 9router, tema Material You, 4 tab, mesin agen + progres | selesai |
 | 2 | Scene 3D (SceneView/Filament), 6 ruangan, kamera ikut agen + geser, animasi jalan/baca/berpikir | selesai |
-| 3 | Skill multi-langkah, Google OAuth untuk /google-workspace, GitHub Actions, ROADMAP | ada di ZIP ini |
+| 3 | Skill multi-langkah, Google OAuth untuk /google-workspace, GitHub Actions, ROADMAP | selesai |
+| 4 | 8 agen konten Instagram (skill ig-*), karakter voxel 3D dari sprite, pipeline `/pipeline` | ada di ZIP ini |
 
 ## Phase 1: fitur
 
@@ -66,3 +67,48 @@ membuat GitHub Release. Rilis ditandatangani bila secret `KEYSTORE_BASE64`, `KEY
 jadi wrapper tidak wajib ada di repo.
 
 Rencana lanjutan: `ROADMAP.md`.
+
+## Phase 4: Agen konten Instagram yang saling menyambung
+
+Delapan agen, satu per pekerjaan, masing-masing punya ruangan sendiri (grid 4x2) dan tampilan karakter dari sprite referensi
+(3D voxel chibi di kantor, sprite pixel 2D di daftar). Aturan tiap peran diringkas dari skill `ig-*`
+([instagram-agent-skill](https://github.com/Jakeschincariol/instagram-agent-skill), MIT).
+
+| # | Agen | Pekerjaan | Sumber aturan |
+|---|------|-----------|---------------|
+| 1 | Rina | Riset sudut konten | ig-viral |
+| 2 | Pandu | Rencana minggu + pilih slot | ig-plan |
+| 3 | Reno | Naskah Reel (3 hook, skrip, teks layar, beat) | ig-reel + 26 formula hook |
+| 4 | Dara | Carousel pendamping | ig-carousel |
+| 5 | Cika | Caption Job A dan Job B | ig-caption |
+| 6 | Sinta | Urutan Story + corong DM | ig-story |
+| 7 | Hana | Humanizer seluruh paket | ig-human |
+| 8 | Eka | Review akhir, verdict siap syuting atau perbaiki dulu | ig-* (checklist) |
+
+### Cara pakai
+
+`/pipeline <ide>` di Dashboard (atau di tampilan 3D setelah memilih agen). Delapan agen bekerja berurutan:
+output tiap agen menjadi bahan agen berikutnya, dan di kantor 3D agen yang selesai berjalan lewat lorong menyerahkan hasilnya ke meja agen
+berikutnya. Hasilnya: satu draft per agen, ditambah **Paket konten** gabungan (riset, rencana, paket final yang sudah di-humanize, review).
+Kartu progres di Dashboard punya tombol batal. Tiap agen juga bisa diberi tugas sendiri-sendiri seperti biasa.
+
+Isi **Settings > Profil niche dan suara** sekali; semua agen membacanya (setara `voice.md` di skill aslinya).
+
+### Yang berjalan di perangkat (port dari skill)
+
+- Humanizer lokal (`engine/Humanizer.kt`, port `humanize.py`): buang karakter tak terlihat, ganti tanda pisah panjang dan kutip lengkung,
+  ganti kata klise, tandai pola struktural. Leksikon `assets/slop.json` berbahasa Inggris, jadi pada teks Indonesia yang terkerja
+  hanya bagian tipografi dan karakter tak terlihat; penulisan ulang gaya ditangani agen Hana.
+- Lint caption lokal: pratinjau 125 karakter, jumlah hashtag (maks 5), tautan, panjang, jumlah ajakan.
+- Daftar 26 formula hook (`assets/hooks.txt`) dibawa ke agen Rina, Pandu, dan Reno.
+
+### Batasan jujur
+
+- Aplikasi tidak punya akses internet atau Instagram: agen Rina hanya membuat **hipotesis** dan meminta data
+  (akun, followers, median, views, hook) yang ditempel pengguna. Tidak ada scraping dan tidak ada posting otomatis;
+  kamu yang syuting dan mengunggah.
+- Alat Python skill asli (`hookscore.py`, `beats.py`, `detect.py`, `swipe.py`) tidak ikut berjalan di Android.
+  Penilaian hook dan durasi beat dikerjakan agen lewat prompt, bukan skrip.
+- Kualitas hasil bergantung pada model yang dipilih dan pada profil suara yang kamu isi.
+
+Lisensi dan atribusi bahan dari skill: `THIRD_PARTY.md`.

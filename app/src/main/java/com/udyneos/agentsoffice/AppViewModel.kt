@@ -9,6 +9,7 @@ import com.udyneos.agentsoffice.data.Draft
 import com.udyneos.agentsoffice.data.Prefs
 import com.udyneos.agentsoffice.data.Store
 import com.udyneos.agentsoffice.engine.AgentEngine
+import com.udyneos.agentsoffice.engine.Knowledge
 import com.udyneos.agentsoffice.google.GoogleAuth
 import com.udyneos.agentsoffice.google.GoogleDocs
 import com.udyneos.agentsoffice.google.GoogleResult
@@ -19,7 +20,7 @@ import kotlinx.coroutines.launch
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val prefs = Prefs(app)
     private val store = Store(app)
-    val engine = AgentEngine(prefs, store, viewModelScope)
+    val engine = AgentEngine(prefs, store, viewModelScope, Knowledge.load(app))
 
     private val _agents = MutableStateFlow(store.loadAgents())
     val agents: StateFlow<List<AgentConfig>> = _agents
@@ -31,6 +32,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val google: StateFlow<GoogleResult?> = _google
 
     init {
+        engine.agentsProvider = { _agents.value }
         // /google-workspace menyimpan hasilnya otomatis ke Google Docs.
         engine.onDraftReady = { d -> if (d.skill == "/google-workspace") exportToDocs(d) }
     }

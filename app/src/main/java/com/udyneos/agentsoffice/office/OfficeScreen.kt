@@ -61,6 +61,7 @@ import io.github.sceneview.rememberNodes
 fun OfficeScreen(vm: AppViewModel, onClose: () -> Unit) {
     val agents by vm.agents.collectAsState()
     val runtime by vm.engine.runtime.collectAsState()
+    val pipeline by vm.engine.pipeline.collectAsState()
     val runtimeNow by rememberUpdatedState(runtime)
 
     val engine = rememberEngine()
@@ -90,7 +91,8 @@ fun OfficeScreen(vm: AppViewModel, onClose: () -> Unit) {
                 lastFrame[0] = nanos
                 val t = nanos / 1e9f
                 world.actors.forEach { a ->
-                    a.update(dt, t, runtimeNow[a.agent.id]?.state ?: AgentState.IDLE)
+                    val rt = runtimeNow[a.agent.id]
+                    a.update(dt, t, rt?.state ?: AgentState.IDLE, rt?.handoffTo?.let { id -> world.indexById[id] })
                 }
                 rig.update(dt, world.actors)
                 cameraNode.position = rig.position()
@@ -148,6 +150,23 @@ fun OfficeScreen(vm: AppViewModel, onClose: () -> Unit) {
             }
             // Teks progres singkat tiap agen yang sedang bekerja.
             Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                pipeline?.let { p ->
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.95f),
+                    ) {
+                        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Pipeline ${p.step}/${p.total}: ${p.label}",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            TextButton(onClick = { vm.engine.cancelPipeline() }) { Text("Batal") }
+                        }
+                    }
+                }
                 active.filter { runtime[it.id]?.state?.let { s -> s.busy || s == AgentState.WAITING } == true }.forEach { a ->
                     val rt = runtime[a.id] ?: return@forEach
                     Surface(

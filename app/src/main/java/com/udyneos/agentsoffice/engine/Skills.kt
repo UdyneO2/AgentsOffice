@@ -5,8 +5,10 @@ package com.udyneos.agentsoffice.engine
  * - Single-shot: GOOGLE_WORKSPACE, HANDOFF, HUMANIZER
  * - Interaktif (sesi tanya-jawab): GRILL_ME, GRILLING
  * - Bertahap: DEEP_RESEARCH (rencana, riset per sub-pertanyaan, laporan)
+ * - Rantai antar agen: PIPELINE (lihat Pipeline.kt)
  */
 enum class Skill(val command: String, val label: String, val hint: String, val interactive: Boolean = false) {
+    PIPELINE("/pipeline", "Pipeline Konten", "Rantai 8 agen: riset, rencana, reel, carousel, caption, story, humanizer, review"),
     GRILL_ME("/grill-me", "Grill Me", "Wawancara satu pertanyaan per giliran untuk menajamkan rencana", interactive = true),
     GRILLING("/grilling", "Grilling", "Cecar ide/keputusan satu per satu sampai ada verdict", interactive = true),
     GOOGLE_WORKSPACE("/google-workspace", "Google Workspace", "Susun hasil lalu simpan otomatis sebagai Google Docs"),

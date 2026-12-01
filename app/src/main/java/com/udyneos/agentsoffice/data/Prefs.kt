@@ -32,4 +32,9 @@ class Prefs(ctx: Context) {
     var routerModel: String
         get() = str("router_model", "")
         set(v) = put("router_model", v)
+
+    /** Profil suara pengguna (gaya bicara, kata terlarang, audiens). Dibaca semua agen konten. */
+    var voice: String
+        get() = str("voice", "")
+        set(v) = put("voice", v)
 }

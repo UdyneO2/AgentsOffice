@@ -57,6 +57,7 @@ import java.util.Locale
 fun DashboardTab(vm: AppViewModel, modifier: Modifier = Modifier, onOpenOffice: () -> Unit = {}) {
     val agents by vm.agents.collectAsState()
     val runtime by vm.engine.runtime.collectAsState()
+    val pipeline by vm.engine.pipeline.collectAsState()
     val feed by vm.engine.feed.collectAsState()
     val active = agents.filter { it.enabled }
 
@@ -100,6 +101,28 @@ fun DashboardTab(vm: AppViewModel, modifier: Modifier = Modifier, onOpenOffice: 
             }
         }
 
+        pipeline?.let { p ->
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Pipeline ${p.step} dari ${p.total}", style = MaterialTheme.typography.titleMedium)
+                        Text(p.label, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            p.idea,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        LinearProgressIndicator(
+                            progress = { (p.step - 1f) / p.total },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TextButton(onClick = { vm.engine.cancelPipeline() }) { Text("Batalkan pipeline") }
+                    }
+                }
+            }
+        }
+
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -125,7 +148,7 @@ fun DashboardTab(vm: AppViewModel, modifier: Modifier = Modifier, onOpenOffice: 
                             modifier = Modifier.weight(1f),
                             placeholder = {
                                 val waiting = target != null && runtime[target.id]?.state == AgentState.WAITING
-                                Text(if (waiting) "Jawab pertanyaan ${target?.name}…" else "Tulis tugas atau /perintah…")
+                                Text(if (waiting) "Jawab pertanyaan ${target?.name}…" else "Tugas, /perintah, atau /pipeline ide…")
                             },
                             maxLines = 5,
                             supportingText = {

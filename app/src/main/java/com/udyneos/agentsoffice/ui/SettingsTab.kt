@@ -12,6 +12,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -19,10 +20,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.udyneos.agentsoffice.AppViewModel
+import com.udyneos.agentsoffice.engine.Swipe
 
 @Composable
 fun SettingsTab(vm: AppViewModel, modifier: Modifier = Modifier) {
@@ -34,6 +37,8 @@ fun SettingsTab(vm: AppViewModel, modifier: Modifier = Modifier) {
     var rKey by remember { mutableStateOf(p.routerKey) }
     var rModel by remember { mutableStateOf(p.routerModel) }
     var voice by remember { mutableStateOf(p.voice) }
+    var search by remember { mutableStateOf(p.geminiSearch) }
+    var research by remember { mutableStateOf(p.researchData) }
     var saved by remember { mutableStateOf(false) }
     val google by vm.google.collectAsState()
 
@@ -83,8 +88,38 @@ fun SettingsTab(vm: AppViewModel, modifier: Modifier = Modifier) {
             },
         )
 
+        Text("Riset web", style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Switch(search, { search = it; saved = false })
+            Text(
+                "Google Search untuk agen riset (Gemini saja)",
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+            )
+        }
+        Text(
+            "Bila aktif dan provider Rina adalah Gemini, Rina mencari di web dan sumbernya dicantumkan di hasil. " +
+                "Di 9router pencarian tidak tersedia; Rina kembali ke hipotesis. Sumber perlu kamu periksa sendiri.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            research, { research = it; saved = false }, minLines = 4, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Data reel tempelan (TSV)") },
+            supportingText = {
+                val n = remember(research) { if (research.isBlank()) 0 else Swipe.analyse(research)?.rows?.size ?: -1 }
+                Text(
+                    when {
+                        n == 0 -> "Kolom dipisah TAB: account, followers, median, views, hook. Hanya views dan hook yang wajib."
+                        n < 0 -> "Tidak ada baris yang bisa dibaca. Pastikan dipisah TAB dan ada views dan hook."
+                        else -> "$n reel terbaca. Dirangking lokal berdasarkan views dibagi median akun, lalu dipakai Rina sebagai bukti."
+                    },
+                )
+            },
+        )
+
         Button(
             onClick = {
+                p.geminiSearch = search; p.researchData = research.trim()
                 p.provider = provider
                 p.geminiKey = gKey.trim(); p.geminiModel = gModel.trim()
                 p.routerUrl = rUrl.trim(); p.routerKey = rKey.trim(); p.routerModel = rModel.trim()

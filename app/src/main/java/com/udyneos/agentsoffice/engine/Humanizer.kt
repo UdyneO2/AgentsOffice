@@ -6,10 +6,10 @@ class HumanResult(val text: String, val fixed: Int, val flags: List<String>)
 
 /**
  * Port Kotlin dari humanize.py (skill ig-human, MIT): membuang karakter tak terlihat, merapikan tipografi
- * (tanda pisah panjang, kutip lengkung), mengganti kosakata klise berbahasa Inggris, dan menandai pola struktural.
+ * (tanda pisah panjang, kutip lengkung), mengganti kosakata klise berbahasa Inggris dan Indonesia (assets/slop_id.json), dan menandai pola struktural.
  * Daftar kata ada di assets/slop.json. Ini heuristik lokal, bukan detektor AI, dan tidak menjanjikan apa pun soal deteksi.
  */
-class LocalHumanizer(json: String) {
+class LocalHumanizer(vararg jsons: String) {
     private class Inv(val from: Int, val to: Int, val space: Boolean)
     private class Rep(val regex: Regex, val repl: String)
     private class Struct(val regex: Regex, val name: String, val fix: String)
@@ -20,7 +20,8 @@ class LocalHumanizer(json: String) {
     private val structs = ArrayList<Struct>()
 
     init {
-        runCatching {
+        val entries = ArrayList<Pair<String, String>>()
+        for (json in jsons) runCatching {
             val o = JSONObject(json)
             o.optJSONArray("invisible")?.let { a ->
                 for (i in 0 until a.length()) {
@@ -37,7 +38,6 @@ class LocalHumanizer(json: String) {
                     typo += e.getString("from") to e.getString("to")
                 }
             }
-            val entries = ArrayList<Pair<String, String>>()
             for (key in listOf("phrases", "words")) {
                 o.optJSONArray(key)?.let { a ->
                     for (i in 0 until a.length()) {
@@ -46,18 +46,18 @@ class LocalHumanizer(json: String) {
                     }
                 }
             }
-            entries.sortedByDescending { it.first.length }.forEach { (find, repl) ->
-                val body = find.trim().split(Regex("\\s+")).joinToString("\\s+") { Regex.escape(it) }
-                reps += Rep(Regex("\\b$body\\b", RegexOption.IGNORE_CASE), repl)
-            }
             o.optJSONArray("structures")?.let { a ->
                 for (i in 0 until a.length()) {
                     val e = a.getJSONObject(i)
                     runCatching {
-                        structs += Struct(Regex(e.getString("regex"), RegexOption.MULTILINE), e.getString("name"), e.getString("fix"))
+                        structs += Struct(Regex(Lexicon.fixRegex(e.getString("regex")), RegexOption.MULTILINE), e.getString("name"), e.getString("fix"))
                     }
                 }
             }
+        }
+        entries.sortedByDescending { it.first.length }.forEach { (find, repl) ->
+            val body = find.trim().split(Regex("\\s+")).joinToString("\\s+") { Regex.escape(it) }
+            reps += Rep(Regex("\\b$body\\b", RegexOption.IGNORE_CASE), repl)
         }
     }
 
@@ -81,8 +81,17 @@ class LocalHumanizer(json: String) {
 
         // Kosakata klise.
         for (r in reps) {
-            t = r.regex.replace(t) { m -> fixed++; matchCase(m.value, r.repl) }
+            val src = t
+            t = r.regex.replace(src) { m ->
+                fixed++
+                val mid = m.range.first > 0 && src.substring(0, m.range.first).trimEnd().lastOrNull()?.let { it !in ".!?\n:" } == true
+                val title = m.value.length > 1 && m.value.first().isUpperCase() && m.value != m.value.uppercase()
+                // Frasa pembuka yang dihapus ("Perlu dicatat bahwa kita ...") meninggalkan huruf kecil di awal kalimat.
+                if (r.repl.isEmpty() && m.value.first().isUpperCase()) "\u0001"
+                else if (mid && title) r.repl else matchCase(m.value, r.repl)
+            }
         }
+        t = Regex("\u0001\\s*(\\p{L})").replace(t) { it.groupValues[1].uppercase() }.replace("\u0001", "")
 
         // Rapikan sisa penghapusan.
         t = t.replace(Regex("[ \\t]{2,}"), " ")

@@ -102,13 +102,28 @@ Isi **Settings > Profil niche dan suara** sekali; semua agen membacanya (setara 
 - Lint caption lokal: pratinjau 125 karakter, jumlah hashtag (maks 5), tautan, panjang, jumlah ajakan.
 - Daftar 26 formula hook (`assets/hooks.txt`) dibawa ke agen Rina, Pandu, dan Reno.
 
+### Fase 5: batasan yang diperbaiki (v0.5.0)
+
+- **Alat skill berjalan di perangkat.** Port Kotlin dari `hookscore.py`, `beats.py`, `detect.py`, `swipe.py`
+  (`engine/HookScore.kt`, `Beats.kt`, `Detect.kt`, `Swipe.kt`). Reno kini menulis tiga hook, HookScore menilainya,
+  naskah ditulis di hook pemenang, Beats memeriksa waktu dan menandai masalah, dan bila ada masalah nyata ada satu putaran perbaikan.
+  Paket akhir ikut diberi panel Detect dan lint caption. Skor hook dan beat sama dengan skrip Python pada contoh uji.
+- **Bahasa Indonesia.** `assets/slop_id.json` (leksikon klise, frasa pembuka, pola struktural), daftar kata hook Indonesia
+  (taruhan, angka lisan, uang, pembuka lemah, sapaan), format Rp, dan penanda informal (nggak, banget, aja) di panel Detect.
+- **Riset web.** Settings punya sakelar Google Search (grounding Gemini) untuk agen riset dan `/deep-research`; sumbernya dicantumkan
+  di hasil. Selain itu kamu bisa menempel data reel (TSV), yang dirangking lokal berdasarkan views dibagi median akun,
+  lalu dipakai Rina sebagai bukti.
+
 ### Batasan jujur
 
-- Aplikasi tidak punya akses internet atau Instagram: agen Rina hanya membuat **hipotesis** dan meminta data
-  (akun, followers, median, views, hook) yang ditempel pengguna. Tidak ada scraping dan tidak ada posting otomatis;
-  kamu yang syuting dan mengunggah.
-- Alat Python skill asli (`hookscore.py`, `beats.py`, `detect.py`, `swipe.py`) tidak ikut berjalan di Android.
-  Penilaian hook dan durasi beat dikerjakan agen lewat prompt, bukan skrip.
+- Google Search hanya jalan di provider Gemini. Di 9router, Rina kembali ke hipotesis. Tautan sumber adalah pengalihan Google
+  dan isinya harus kamu periksa sendiri; model bisa salah membaca sumber.
+- Skor lokal adalah heuristik, bukan prediktor views dan bukan detektor AI. Penulis aslinya mengukur hookscore hanya baik
+  memisahkan hook sungguhan dari hook sengaja buruk (AUC 0.83) dan hampir tidak membedakan hit dari miss kreator yang sama (AUC 0.56).
+  Ambang untuk teks Indonesia adalah kalibrasi saya sendiri dan belum diuji pada korpus. Tidak ada klaim "lolos detektor".
+- Pola formula hook (Swipe) baru punya padanan Indonesia untuk formula 1 sampai 5; sisanya hanya dikenali dalam bahasa Inggris.
+- Tidak ada scraping Instagram, tidak ada posting, komentar, atau DM otomatis (melanggar ketentuan Instagram dan aturan skill);
+  kamu yang syuting, mengunggah, dan menempel datanya.
 - Kualitas hasil bergantung pada model yang dipilih dan pada profil suara yang kamu isi.
 
 Lisensi dan atribusi bahan dari skill: `THIRD_PARTY.md`.

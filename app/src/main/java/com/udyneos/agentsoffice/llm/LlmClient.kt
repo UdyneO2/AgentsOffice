@@ -29,18 +29,22 @@ object LlmClient {
     /** Provider efektif untuk agen ini (override agen, jika tidak ada pakai global). */
     fun providerFor(prefs: Prefs, agent: AgentConfig): String = agent.provider ?: prefs.provider
 
-    suspend fun generate(prefs: Prefs, agent: AgentConfig, system: String, user: String): String =
-        generate(prefs, agent, system, listOf(Msg("user", user)))
+    suspend fun generate(prefs: Prefs, agent: AgentConfig, system: String, user: String, search: Boolean = false): String =
+        generate(prefs, agent, system, listOf(Msg("user", user)), search)
 
-    suspend fun generate(prefs: Prefs, agent: AgentConfig, system: String, messages: List<Msg>): String =
+    /** True bila pencarian Google bisa dipakai untuk agen ini: hanya provider Gemini yang mendukungnya. */
+    fun canSearch(prefs: Prefs, agent: AgentConfig) = providerFor(prefs, agent) != "9router"
+
+    /** [search]: aktifkan grounding Google Search (hanya Gemini; diabaikan di 9router). Sumber ditambahkan di akhir jawaban. */
+    suspend fun generate(prefs: Prefs, agent: AgentConfig, system: String, messages: List<Msg>, search: Boolean = false): String =
         withContext(Dispatchers.IO) {
             when (providerFor(prefs, agent)) {
                 "9router" -> router(prefs, agent, system, messages)
-                else -> gemini(prefs, agent, system, messages)
+                else -> gemini(prefs, agent, system, messages, search)
             }
         }
 
-    private fun gemini(prefs: Prefs, agent: AgentConfig, system: String, messages: List<Msg>): String {
+    private fun gemini(prefs: Prefs, agent: AgentConfig, system: String, messages: List<Msg>, search: Boolean): String {
         val key = prefs.geminiKey.trim()
         if (key.isEmpty()) throw LlmException("API key Gemini belum diisi (Settings).")
         val model = (agent.model ?: prefs.geminiModel).trim().ifEmpty { "gemini-2.5-flash" }
@@ -56,6 +60,7 @@ object LlmClient {
         val body = JSONObject().apply {
             put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
             put("contents", contents)
+            if (search) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
         }
         val req = Request.Builder()
             .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
@@ -74,10 +79,31 @@ object LlmClient {
             }
             val parts = cands.getJSONObject(0).optJSONObject("content")?.optJSONArray("parts")
                 ?: throw LlmException("Jawaban Gemini kosong.")
-            return buildString {
+            val answer = buildString {
                 for (i in 0 until parts.length()) append(parts.getJSONObject(i).optString("text"))
             }.trim().ifEmpty { throw LlmException("Jawaban Gemini kosong.") }
+            return if (search) answer + sources(cands.getJSONObject(0)) else answer
         }
+    }
+
+    /** Daftar sumber dari groundingMetadata. Kosong bila model tidak mencari apa pun. */
+    private fun sources(candidate: JSONObject): String {
+        val meta = candidate.optJSONObject("groundingMetadata") ?: return "\n\n(Pencarian web aktif, tetapi model tidak memakai sumber web untuk jawaban ini.)"
+        val chunks = meta.optJSONArray("groundingChunks")
+        val seen = LinkedHashSet<String>()
+        if (chunks != null) for (i in 0 until chunks.length()) {
+            val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+            val uri = web.optString("uri")
+            if (uri.isEmpty()) continue
+            seen += "- ${web.optString("title").ifEmpty { uri }}: $uri"
+            if (seen.size >= 8) break
+        }
+        val queries = meta.optJSONArray("webSearchQueries")
+        val q = if (queries != null && queries.length() > 0) {
+            "Kueri: " + (0 until queries.length()).joinToString("; ") { queries.optString(it) } + "\n"
+        } else ""
+        if (seen.isEmpty()) return "\n\n(Pencarian web aktif, tetapi tidak ada sumber yang dikembalikan.)"
+        return "\n\nSUMBER (Google Search lewat Gemini; tautan berupa pengalihan Google, buka untuk memeriksa):\n$q" + seen.joinToString("\n")
     }
 
     /** 9router: endpoint kompatibel OpenAI (/chat/completions). */

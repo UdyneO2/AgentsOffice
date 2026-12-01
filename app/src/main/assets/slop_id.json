@@ -1,0 +1,529 @@
+{
+ "version": 1,
+ "note": "Leksikon Indonesia untuk LocalHumanizer dan Detect. Dibuat untuk app ini, mengikuti skema slop.json dari skill ig-human (MIT). Daftar ini kalibrasi saya sendiri, belum diuji pada korpus.",
+ "words": [
+  {
+   "find": "menyelami",
+   "replace": "membahas",
+   "family": "kata"
+  },
+  {
+   "find": "selami",
+   "replace": "bahas",
+   "family": "kata"
+  },
+  {
+   "find": "lanskap",
+   "replace": "dunia",
+   "family": "kata"
+  },
+  {
+   "find": "revolusioner",
+   "replace": "baru",
+   "family": "kata"
+  },
+  {
+   "find": "inovatif",
+   "replace": "baru",
+   "family": "kata"
+  },
+  {
+   "find": "komprehensif",
+   "replace": "lengkap",
+   "family": "kata"
+  },
+  {
+   "find": "holistik",
+   "replace": "menyeluruh",
+   "family": "kata"
+  },
+  {
+   "find": "krusial",
+   "replace": "penting",
+   "family": "kata"
+  },
+  {
+   "find": "esensial",
+   "replace": "penting",
+   "family": "kata"
+  },
+  {
+   "find": "memanfaatkan",
+   "replace": "memakai",
+   "family": "kata"
+  },
+  {
+   "find": "mengoptimalkan",
+   "replace": "memaksimalkan",
+   "family": "kata"
+  },
+  {
+   "find": "mengimplementasikan",
+   "replace": "menjalankan",
+   "family": "kata"
+  },
+  {
+   "find": "implementasi",
+   "replace": "penerapan",
+   "family": "kata"
+  },
+  {
+   "find": "utilisasi",
+   "replace": "pemakaian",
+   "family": "kata"
+  },
+  {
+   "find": "mengakomodasi",
+   "replace": "menampung",
+   "family": "kata"
+  },
+  {
+   "find": "menggunakan",
+   "replace": "pakai",
+   "family": "kata"
+  },
+  {
+   "find": "sebagaimana",
+   "replace": "seperti",
+   "family": "formal"
+  },
+  {
+   "find": "bilamana",
+   "replace": "kalau",
+   "family": "formal"
+  },
+  {
+   "find": "apabila",
+   "replace": "kalau",
+   "family": "formal"
+  },
+  {
+   "find": "senantiasa",
+   "replace": "selalu",
+   "family": "formal"
+  },
+  {
+   "find": "namun",
+   "replace": "tapi",
+   "family": "penghubung"
+  },
+  {
+   "find": "tetapi",
+   "replace": "tapi",
+   "family": "penghubung"
+  },
+  {
+   "find": "serta",
+   "replace": "dan",
+   "family": "penghubung"
+  },
+  {
+   "find": "anda",
+   "replace": "kamu",
+   "family": "sapaan"
+  },
+  {
+   "find": "berbagai",
+   "replace": "banyak",
+   "family": "klise"
+  },
+  {
+   "find": "beragam",
+   "replace": "banyak",
+   "family": "klise"
+  },
+  {
+   "find": "sinergi",
+   "replace": "kerja sama",
+   "family": "kata"
+  },
+  {
+   "find": "mengeksplorasi",
+   "replace": "membahas",
+   "family": "kata"
+  },
+  {
+   "find": "menakjubkan",
+   "replace": "keren",
+   "family": "klise"
+  },
+  {
+   "find": "mengagumkan",
+   "replace": "keren",
+   "family": "klise"
+  },
+  {
+   "find": "memukau",
+   "replace": "keren",
+   "family": "klise"
+  },
+  {
+   "find": "optimal",
+   "replace": "terbaik",
+   "family": "kata"
+  },
+  {
+   "find": "luar biasa",
+   "replace": "bagus",
+   "family": "klise"
+  },
+  {
+   "find": "transformatif",
+   "replace": "mengubah banyak hal",
+   "family": "kata"
+  },
+  {
+   "find": "terdepan",
+   "replace": "terbaik",
+   "family": "klise"
+  }
+ ],
+ "phrases": [
+  {
+   "find": "di era digital saat ini",
+   "replace": "sekarang",
+   "family": "pembuka"
+  },
+  {
+   "find": "di era digital ini",
+   "replace": "sekarang",
+   "family": "pembuka"
+  },
+  {
+   "find": "di era digital",
+   "replace": "sekarang",
+   "family": "pembuka"
+  },
+  {
+   "find": "di era modern ini",
+   "replace": "sekarang",
+   "family": "pembuka"
+  },
+  {
+   "find": "di era modern",
+   "replace": "sekarang",
+   "family": "pembuka"
+  },
+  {
+   "find": "di zaman modern ini",
+   "replace": "sekarang",
+   "family": "pembuka"
+  },
+  {
+   "find": "di dunia yang serba cepat ini",
+   "replace": "sekarang",
+   "family": "pembuka"
+  },
+  {
+   "find": "di dunia yang serba cepat",
+   "replace": "sekarang",
+   "family": "pembuka"
+  },
+  {
+   "find": "dalam dunia yang terus berkembang",
+   "replace": "sekarang",
+   "family": "pembuka"
+  },
+  {
+   "find": "di dunia yang terus berubah",
+   "replace": "sekarang",
+   "family": "pembuka"
+  },
+  {
+   "find": "yang terus berkembang",
+   "replace": "",
+   "family": "pengisi"
+  },
+  {
+   "find": "tidak dapat dipungkiri bahwa",
+   "replace": "",
+   "family": "pengisi"
+  },
+  {
+   "find": "tak dapat dipungkiri bahwa",
+   "replace": "",
+   "family": "pengisi"
+  },
+  {
+   "find": "tidak dapat dipungkiri",
+   "replace": "jelas",
+   "family": "pengisi"
+  },
+  {
+   "find": "perlu diketahui bahwa",
+   "replace": "",
+   "family": "pengisi"
+  },
+  {
+   "find": "perlu dicatat bahwa",
+   "replace": "",
+   "family": "pengisi"
+  },
+  {
+   "find": "perlu diingat bahwa",
+   "replace": "",
+   "family": "pengisi"
+  },
+  {
+   "find": "penting untuk diingat bahwa",
+   "replace": "",
+   "family": "pengisi"
+  },
+  {
+   "find": "penting untuk dicatat bahwa",
+   "replace": "",
+   "family": "pengisi"
+  },
+  {
+   "find": "perlu diingat",
+   "replace": "",
+   "family": "pengisi"
+  },
+  {
+   "find": "sebagai kesimpulan",
+   "replace": "intinya",
+   "family": "penutup"
+  },
+  {
+   "find": "kesimpulannya",
+   "replace": "intinya",
+   "family": "penutup"
+  },
+  {
+   "find": "dapat disimpulkan bahwa",
+   "replace": "intinya",
+   "family": "penutup"
+  },
+  {
+   "find": "mari kita selami",
+   "replace": "kita bahas",
+   "family": "pembuka"
+  },
+  {
+   "find": "mari kita bahas",
+   "replace": "kita bahas",
+   "family": "pembuka"
+  },
+  {
+   "find": "mari kita",
+   "replace": "ayo",
+   "family": "pembuka"
+  },
+  {
+   "find": "tahukah kamu",
+   "replace": "tahu nggak",
+   "family": "pembuka"
+  },
+  {
+   "find": "tahukah anda",
+   "replace": "tahu nggak",
+   "family": "pembuka"
+  },
+  {
+   "find": "memainkan peran penting",
+   "replace": "penting",
+   "family": "klise"
+  },
+  {
+   "find": "memainkan peran yang penting",
+   "replace": "penting",
+   "family": "klise"
+  },
+  {
+   "find": "memegang peranan penting",
+   "replace": "penting",
+   "family": "klise"
+  },
+  {
+   "find": "memegang peran penting",
+   "replace": "penting",
+   "family": "klise"
+  },
+  {
+   "find": "berperan penting",
+   "replace": "penting",
+   "family": "klise"
+  },
+  {
+   "find": "mengubah permainan",
+   "replace": "mengubah banyak hal",
+   "family": "klise"
+  },
+  {
+   "find": "game changer",
+   "replace": "perubahan besar",
+   "family": "klise"
+  },
+  {
+   "find": "membuka potensi",
+   "replace": "memakai potensi",
+   "family": "klise"
+  },
+  {
+   "find": "ke level selanjutnya",
+   "replace": "naik level",
+   "family": "klise"
+  },
+  {
+   "find": "ke tingkat selanjutnya",
+   "replace": "naik level",
+   "family": "klise"
+  },
+  {
+   "find": "menggali lebih dalam",
+   "replace": "membahas lebih jauh",
+   "family": "klise"
+  },
+  {
+   "find": "secara signifikan",
+   "replace": "banyak",
+   "family": "klise"
+  },
+  {
+   "find": "secara efektif dan efisien",
+   "replace": "dengan baik",
+   "family": "klise"
+  },
+  {
+   "find": "efektif dan efisien",
+   "replace": "tepat",
+   "family": "klise"
+  },
+  {
+   "find": "secara efektif",
+   "replace": "dengan baik",
+   "family": "klise"
+  },
+  {
+   "find": "dalam rangka",
+   "replace": "untuk",
+   "family": "formal"
+  },
+  {
+   "find": "oleh karena itu",
+   "replace": "jadi",
+   "family": "penghubung"
+  },
+  {
+   "find": "oleh sebab itu",
+   "replace": "jadi",
+   "family": "penghubung"
+  },
+  {
+   "find": "dengan demikian",
+   "replace": "jadi",
+   "family": "penghubung"
+  },
+  {
+   "find": "namun demikian",
+   "replace": "tapi",
+   "family": "penghubung"
+  },
+  {
+   "find": "meskipun demikian",
+   "replace": "tapi",
+   "family": "penghubung"
+  },
+  {
+   "find": "selain itu",
+   "replace": "lalu",
+   "family": "penghubung"
+  },
+  {
+   "find": "di samping itu",
+   "replace": "lalu",
+   "family": "penghubung"
+  },
+  {
+   "find": "lebih lanjut",
+   "replace": "",
+   "family": "penghubung"
+  },
+  {
+   "find": "sangat direkomendasikan",
+   "replace": "layak dicoba",
+   "family": "klise"
+  },
+  {
+   "find": "berkualitas tinggi",
+   "replace": "bagus",
+   "family": "klise"
+  },
+  {
+   "find": "jangan ragu untuk",
+   "replace": "silakan",
+   "family": "penutup"
+  },
+  {
+   "find": "jangan sungkan untuk",
+   "replace": "silakan",
+   "family": "penutup"
+  },
+  {
+   "find": "solusi inovatif",
+   "replace": "cara baru",
+   "family": "klise"
+  },
+  {
+   "find": "berbagai macam",
+   "replace": "banyak",
+   "family": "klise"
+  }
+ ],
+ "structures": [
+  {
+   "id": "bukan-hanya",
+   "regex": "(?i)\\b(?:bukan|tidak) (?:hanya|sekadar|sekedar|cuma) [^.!?\\n]{2,70}[,;]? (?:tetapi|tapi|melainkan|namun) (?:juga )?",
+   "name": "\"Bukan hanya X, tetapi juga Y\"",
+   "fix": "Katakan satu hal yang benar-benar kamu maksud. Buang separuh pembukanya."
+  },
+  {
+   "id": "ini-bukan-sekadar",
+   "regex": "(?i)\\bini bukan (?:sekadar|hanya|cuma) [^.!?\\n]{2,60}[,.] (?:ini|tapi|melainkan)\\b",
+   "name": "\"Ini bukan sekadar X, ini Y\"",
+   "fix": "Tulis Y saja, langsung."
+  },
+  {
+   "id": "pembuka-era",
+   "regex": "(?i)^\\s*(?:di|dalam|pada) (?:era|dunia|zaman|lanskap) [^,\\n]{2,60}",
+   "name": "Pembuka \"Di era ...\"",
+   "fix": "Mulai dari kejadian atau angka spesifik, bukan dari zaman."
+  },
+  {
+   "id": "tahukah",
+   "regex": "(?i)^\\s*(?:tahukah (?:kamu|anda)|pernahkah (?:kamu|anda)|apakah (?:kamu|anda) (?:pernah|tahu))\\b",
+   "name": "Pertanyaan retoris pembuka",
+   "fix": "Mulai dari jawabannya, bukan dari pertanyaan."
+  },
+  {
+   "id": "penutup-rangkuman",
+   "regex": "(?i)^\\s*(?:intinya|singkatnya|pada akhirnya|kesimpulannya|sebagai kesimpulan)\\b",
+   "name": "Penutup rangkuman",
+   "fix": "Berhenti di kalimat terakhir yang bermakna, jangan merangkum."
+  },
+  {
+   "id": "semoga-bermanfaat",
+   "regex": "(?i)\\b(?:semoga|harap) (?:artikel|konten|video|postingan|tulisan) ini (?:bermanfaat|membantu)\\b",
+   "name": "\"Semoga bermanfaat\"",
+   "fix": "Hapus. Pembaca sudah tahu apakah ini berguna."
+  },
+  {
+   "id": "jangan-lupa",
+   "regex": "(?i)\\bjangan lupa (?:untuk )?(?:like|follow|subscribe|share|bagikan|simpan)",
+   "name": "Ajakan generik",
+   "fix": "Satu ajakan spesifik saja, dengan satu kata kunci."
+  },
+  {
+   "id": "tiga-serangkai",
+   "regex": "(?i)\\b[a-z]{3,}, [a-z]{3,}, (?:dan|serta) [a-z]{3,}\\b",
+   "name": "Tiga serangkai paksa",
+   "fix": "Pilih satu yang paling benar, atau beri contoh nyata."
+  },
+  {
+   "id": "sangat-penting",
+   "regex": "(?i)\\b(?:sangat|amat|begitu) (?:penting|krusial|esensial) (?:sekali|untuk)\\b",
+   "name": "Penegasan berlebih",
+   "fix": "Tunjukkan taruhannya dengan angka, jangan menyebutnya penting."
+  }
+ ]
+}

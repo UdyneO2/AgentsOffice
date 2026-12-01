@@ -12,8 +12,8 @@ android {
         applicationId = "com.udyneos.agentsoffice"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
     }
 
     // Penandatanganan rilis opsional: aktif jika KEYSTORE_PATH diset (dipakai GitHub Actions).

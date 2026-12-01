@@ -152,6 +152,19 @@ class AgentEngine(
     private suspend fun runPipeline(steps: List<Pair<PipelineStep, AgentConfig>>, idea: String) {
         val outputs = LinkedHashMap<String, String>()
         var current: AgentConfig? = null
+        val riset = steps.firstOrNull { it.first.agentId == Defaults.RISET }?.second
+        if (riset != null) {
+            val wantSearch = prefs.geminiSearch
+            if (wantSearch && LlmClient.canSearch(prefs, riset)) outputs[Pipeline.KEY_GROUNDED] = "1"
+            else if (wantSearch) note("Google Search hanya untuk Gemini. ${riset.name} memakai provider 9router, jadi riset berupa hipotesis")
+        }
+        prefs.researchData.takeIf { it.isNotBlank() }?.let { tsv ->
+            val rep = Swipe.analyse(tsv)
+            if (rep != null) {
+                outputs[Pipeline.KEY_SWIPE] = rep.render()
+                note("Data tempelan: ${rep.rows.size} reel dirangking lokal")
+            } else note("Data tempelan tidak terbaca (butuh kolom views dan hook, dipisah TAB)")
+        }
         try {
             for ((i, pair) in steps.withIndex()) {
                 val st = pair.first
@@ -168,7 +181,18 @@ class AgentEngine(
                 )
                 delay(900)
                 set(agent, AgentState.THINKING, "${st.label}…", idea)
-                var text = LlmClient.generate(prefs, agent, systemFor(agent), st.build(idea, outputs))
+                var extra = ""
+                var text: String
+                if (st.agentId == Defaults.REEL) {
+                    val r = reelWithChecks(agent, idea, outputs, st)
+                    text = r.first
+                    extra = r.second
+                    outputs[Pipeline.KEY_REEL_REPORT] = r.second
+                } else {
+                    val search = agent.id == Defaults.RISET && outputs[Pipeline.KEY_GROUNDED] == "1"
+                    if (search) set(agent, AgentState.THINKING, "Mencari di web…", idea)
+                    text = LlmClient.generate(prefs, agent, systemFor(agent), st.build(idea, outputs), search)
+                }
                 if (st.clean) {
                     val r = knowledge.humanizer.clean(text)
                     text = r.text
@@ -181,7 +205,7 @@ class AgentEngine(
 
                 set(agent, AgentState.WRITING, "Menulis draft…", idea)
                 delay(600)
-                saveDraft(agent, idea, "/pipeline", "Pipeline · ${st.label}: ${idea.take(40)}", text)
+                saveDraft(agent, idea, "/pipeline", "Pipeline · ${st.label}: ${idea.take(40)}", text + extra)
 
                 set(
                     agent, AgentState.DONE,
@@ -223,8 +247,73 @@ class AgentEngine(
 
     private fun lintFooter(text: String): String {
         val caption = text.substringAfter(Pipeline.CAPTION_MARK, "").substringBefore(Pipeline.STORY_MARK).trim()
-        if (caption.isBlank()) return ""
-        return "\n\n---\nLINT LOKAL CAPTION\n" + CaptionLint.report(caption)
+        val sb = StringBuilder()
+        if (caption.isNotBlank()) sb.append("\n\n---\nLINT LOKAL CAPTION\n").append(CaptionLint.report(caption))
+        val body = text.replace(Regex("=== [A-Z ]+ ==="), "").trim()
+        if (body.isNotBlank()) sb.append("\n\n---\n").append(Detect.report(body, knowledge.lexicon))
+        return sb.toString()
+    }
+
+    /**
+     * Reno dalam dua fase dengan pemeriksaan lokal: (1) tiga hook, dinilai HookScore di perangkat; (2) naskah di hook pemenang;
+     * lalu Beats memeriksa naskah lisan dan, bila ada masalah nyata, satu putaran perbaikan. Mengembalikan naskah dan laporan lokal.
+     */
+    private suspend fun reelWithChecks(
+        agent: AgentConfig, idea: String, outputs: Map<String, String>, st: PipelineStep,
+    ): Pair<String, String> {
+        val sys = systemFor(agent)
+        val first = st.build(idea, outputs)
+        val raw = LlmClient.generate(prefs, agent, sys, first)
+        val hooks = Pipeline.parseHooks(raw)
+        val report = StringBuilder()
+
+        if (hooks.isEmpty()) {
+            // Format tak terbaca: jatuh ke satu panggilan biasa dan jujur soal pemeriksaannya.
+            report.append("\n\n---\nPENILAIAN LOKAL: hook tidak terbaca dari jawaban model, jadi penilaian dan pemeriksaan beat dilewati.")
+            val text = LlmClient.generate(
+                prefs, agent, sys,
+                Pipeline.reelScriptPrompt(idea, outputs[Defaults.PLANNER].orEmpty(), raw.take(300), "(tidak dinilai)"),
+            )
+            return text to report.toString()
+        }
+
+        set(agent, AgentState.READING, "Menilai hook di perangkat…", idea)
+        delay(700)
+        val ranked = HookScore.rank(hooks)
+        val board = HookScore.report(ranked)
+        report.append("\n\n---\n").append(board)
+
+        set(agent, AgentState.THINKING, "Menulis naskah di hook terbaik…", idea)
+        var script = LlmClient.generate(
+            prefs, agent, sys,
+            Pipeline.reelScriptPrompt(idea, outputs[Defaults.PLANNER].orEmpty(), ranked.first().hook, board),
+        )
+
+        val spoken = Pipeline.spokenScript(script)
+        if (spoken == null) {
+            report.append("\nBEAT LOKAL: blok NASKAH LISAN tidak ditemukan, pemeriksaan dilewati.\n")
+            return script to report.toString()
+        }
+        set(agent, AgentState.READING, "Memeriksa beat dan waktu…", idea)
+        delay(600)
+        var beats = Beats.analyse(spoken)
+        if (beats != null && beats.problems.isNotEmpty()) {
+            set(agent, AgentState.THINKING, "Memperbaiki naskah…", idea)
+            val fixed = LlmClient.generate(prefs, agent, sys, listOf(
+                Msg("user", first), Msg("assistant", script), Msg("user", Pipeline.reelRepairPrompt(script, beats.problems)),
+            ))
+            val fixedSpoken = Pipeline.spokenScript(fixed)
+            val fixedBeats = fixedSpoken?.let { Beats.analyse(it) }
+            if (fixedBeats != null && fixedBeats.problems.size < beats.problems.size) {
+                script = fixed
+                beats = fixedBeats
+                report.append("\nBEAT LOKAL: satu putaran perbaikan dipakai (masalah berkurang).\n")
+            } else {
+                report.append("\nBEAT LOKAL: satu putaran perbaikan tidak membuat naskah lebih baik, naskah awal dipertahankan.\n")
+            }
+        }
+        if (beats != null) report.append(beats.render())
+        return script to report.toString()
     }
 
     // ---- alur satu agen ----
@@ -269,9 +358,10 @@ class AgentEngine(
             .ifEmpty { listOf(topic) }
 
         val notes = StringBuilder()
+        val search = prefs.geminiSearch && LlmClient.canSearch(prefs, agent)
         questions.forEachIndexed { i, q ->
             set(agent, AgentState.READING, "Riset ${i + 1}/${questions.size}: ${q.take(50)}", input)
-            val a = LlmClient.generate(prefs, agent, systemFor(agent), ResearchPrompts.step(topic, q))
+            val a = LlmClient.generate(prefs, agent, systemFor(agent), ResearchPrompts.step(topic, q), search)
             notes.append("## ").append(q).append('\n').append(a).append("\n\n")
         }
 

@@ -37,4 +37,14 @@ class Prefs(ctx: Context) {
     var voice: String
         get() = str("voice", "")
         set(v) = put("voice", v)
+
+    /** Pakai Google Search (grounding Gemini) untuk agen riset. Hanya berlaku di provider Gemini. */
+    var geminiSearch: Boolean
+        get() = sp.getBoolean("gemini_search", false)
+        set(v) = sp.edit().putBoolean("gemini_search", v).apply()
+
+    /** Data reel tempelan (TSV: account, followers, median, views, hook) untuk peringkat outlier lokal. */
+    var researchData: String
+        get() = str("research_data", "")
+        set(v) = put("research_data", v)
 }

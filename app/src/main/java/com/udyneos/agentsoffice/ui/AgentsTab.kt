@@ -94,7 +94,7 @@ fun AgentsTab(vm: AppViewModel, modifier: Modifier = Modifier) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                 Button(onClick = {
                     val a = vm.addAgent()
-                    if (a == null) notice = "Maksimal ${vm.maxAgents} agen untuk sekarang. Kantor dua lantai dinamis ada di Fase 2." else editing = a
+                    if (a == null) notice = "Batas tercapai: maks ${vm.maxAgents} agen, 6 agen per ruangan, 8 ruangan (2 lantai)." else editing = a
                 }) { Text("Tambah agen") }
                 OutlinedButton(onClick = { confirmTemplate = true }) { Text("Template Tim Instagram") }
             }
@@ -206,6 +206,7 @@ private fun EditAgentScreen(
     var links by remember { mutableStateOf(agent.links) }
     var active by remember { mutableStateOf(agent.skills) }
     var pick by remember { mutableStateOf(false) }
+    var roomErr by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -216,7 +217,9 @@ private fun EditAgentScreen(
                     TextButton(onClick = onDismiss) { Text("Batal") }
                     Button(
                         onClick = {
-                            onSave(
+                            val newRoom = room.trim().ifEmpty { agent.room }
+                            val err = vm.roomError(agent.id, newRoom)
+                            if (err != null) roomErr = err else onSave(
                                 agent.copy(
                                     name = name.trim().ifEmpty { agent.name }, role = role.trim(), room = room.trim().ifEmpty { agent.room },
                                     emoji = emoji.trim().ifEmpty { agent.emoji }, rank = rank, prompt = prompt.trim(), handler = handler.trim(),
@@ -235,7 +238,11 @@ private fun EditAgentScreen(
                     OutlinedTextField(name, { name = it }, label = { Text("Nama") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(role, { role = it }, label = { Text("Nama tugas") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(room, { room = it }, label = { Text("Ruangan") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            room, { room = it; roomErr = null }, label = { Text("Ruangan (maks 6 agen)") }, singleLine = true,
+                            isError = roomErr != null, supportingText = roomErr?.let { e -> { Text(e) } },
+                            modifier = Modifier.weight(1f),
+                        )
                         OutlinedTextField(emoji, { emoji = it }, label = { Text("Emoji") }, singleLine = true, modifier = Modifier.width(96.dp))
                     }
 

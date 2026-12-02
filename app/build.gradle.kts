@@ -12,8 +12,8 @@ android {
         applicationId = "com.udyneos.agentsoffice"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 7
+        versionName = "0.7.0"
     }
 
     // Penandatanganan rilis opsional: aktif jika KEYSTORE_PATH diset (dipakai GitHub Actions).
@@ -61,6 +61,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.android.gms:play-services-auth:21.2.0")
     implementation("io.github.sceneview:sceneview:2.2.1")
+    testImplementation("junit:junit:4.13.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

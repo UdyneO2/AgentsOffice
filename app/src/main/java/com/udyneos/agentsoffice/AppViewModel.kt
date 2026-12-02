@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.udyneos.agentsoffice.data.AgentConfig
 import com.udyneos.agentsoffice.data.Defaults
 import com.udyneos.agentsoffice.data.Draft
+import com.udyneos.agentsoffice.data.OfficeRules
 import com.udyneos.agentsoffice.data.DataItem
 import com.udyneos.agentsoffice.data.Prefs
 import com.udyneos.agentsoffice.data.Rank
@@ -67,18 +68,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         store.saveAgents(_agents.value)
     }
 
-    /** Batas sementara jumlah agen sampai kantor 3D dua lantai dinamis (Fase 2) selesai. */
-    val maxAgents = 8
+    /** Batas jumlah agen: 16 (maks 6 per ruangan, 8 ruangan, 2 lantai). */
+    val maxAgents = OfficeRules.MAX_AGENTS
 
-    /** Tambah agen baru. Mengembalikan null bila batas tercapai. */
+    /** Pesan error bila [room] untuk agen [agentId] melanggar batas ruangan; null bila boleh. */
+    fun roomError(agentId: String, room: String): String? = OfficeRules.roomError(_agents.value, agentId, room)
+
+    /** Tambah agen baru. Mengembalikan null bila batas agen atau ruangan tercapai. */
     fun addAgent(): AgentConfig? {
         val list = _agents.value
         if (list.size >= maxAgents) return null
+        val room = OfficeRules.pickRoom(list) ?: return null
         val n = list.size + 1
         val colors = longArrayOf(0xFF2196F3, 0xFF9C27B0, 0xFFFF9800, 0xFF4CAF50, 0xFFE91E63, 0xFF00BCD4, 0xFFFF5722, 0xFF795548)
         val agent = AgentConfig(
             id = "agen-" + UUID.randomUUID().toString().take(8),
-            name = "Agen $n", role = "Tugas baru", room = "Ruang $n", emoji = "🙂",
+            name = "Agen $n", role = "Tugas baru", room = room, emoji = "🙂",
             prompt = "Kamu adalah agen yang membantu pengguna. Kerjakan tugasmu dengan jelas dan langsung ke hasil.",
             color = colors[(n - 1) % colors.size],
             look = (n - 1) % 8,

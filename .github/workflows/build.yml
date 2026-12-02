@@ -22,7 +22,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-      - name: Build debug APK
+      - name: Uji unit (aturan ruangan)
+        run: gradle :app:testDebugUnitTest --stacktrace
+      - name: Build debug APK (sekaligus cek kompilasi)
         run: gradle :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:

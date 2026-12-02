@@ -112,7 +112,7 @@ Beranda sekarang kantor 3D layar penuh dengan tombol melayang (Pengaturan, Artef
 - **Pengaturan**: OpenRouter, 9router, Gemini; tiap provider punya tombol "Dapatkan API" dan daftar model yang diambil dari provider
   (OpenRouter `/models`, 9router `{base}/models`, Gemini `models`), dengan pencarian.
 - **Data**: niche, rekening, no WA, dan sejenisnya; nilai dienkripsi AES-GCM dengan kunci Android Keystore.
-- **Belum di Fase 1**: ruang dua lantai dengan jumlah agen bebas dan klik agen untuk mengikuti (Fase 2, sementara maksimal 8 agen),
+- **Belum di Fase 1**: (sudah ada di Fase 2 v0.7.0: ruang 2 lantai, maks 16 agen, klik agen untuk mengikuti),
   leader yang memecah dan membagi tugas lewat hubungan (Fase 2), artefak mp4/mp3/pdf/jpg/zip, kirim ke model multimodal,
   generator lewat API, dan permintaan data oleh agen dengan persetujuan (Fase 3). Tab Artefak sementara masih menampilkan draft teks.
 

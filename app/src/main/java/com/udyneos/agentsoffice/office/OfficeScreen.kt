@@ -44,7 +44,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,13 +66,14 @@ fun OfficeScreen(vm: AppViewModel, onClose: (() -> Unit)? = null) {
     val agents by vm.agents.collectAsState()
     val runtime by vm.engine.runtime.collectAsState()
     val pipeline by vm.engine.pipeline.collectAsState()
+    val team by vm.engine.team.collectAsState()
     val runtimeNow by rememberUpdatedState(runtime)
 
     val engine = rememberEngine()
     val materialLoader = rememberMaterialLoader(engine)
     val cameraNode = rememberCameraNode(engine) { position = Position(0f, 20f, 14f) }
     // Dunia dibangun ulang saat daftar agen berubah (tambah, hapus, ganti rupa).
-    val agentKey = agents.joinToString(",") { it.id + ":" + it.look }
+    val agentKey = agents.joinToString(",") { it.id + ":" + it.look + ":" + it.room + ":" + it.color }
     val world = remember(engine, materialLoader, agentKey) { OfficeWorld(engine, materialLoader, agents) }
     val childNodes = rememberNodes { addAll(world.nodes) }
     LaunchedEffect(world) {
@@ -78,9 +81,13 @@ fun OfficeScreen(vm: AppViewModel, onClose: (() -> Unit)? = null) {
         childNodes.addAll(world.nodes)
     }
     val rig = remember { CameraRig() }
+    val worldNow by rememberUpdatedState(world)
+    val density = LocalDensity.current.density
     val lastFrame = remember { longArrayOf(0L) }
 
     var followId by remember { mutableStateOf<String?>(null) }
+    // Lantai yang dipilih lewat chip (hanya dipakai saat tidak mengikuti agen).
+    var floorUi by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
     var homeInput by remember { mutableStateOf("") }
     val active = agents.filter { it.enabled }
@@ -99,9 +106,14 @@ fun OfficeScreen(vm: AppViewModel, onClose: (() -> Unit)? = null) {
                 val dt = if (lastFrame[0] == 0L) 0.016f else ((nanos - lastFrame[0]) / 1e9f).coerceIn(0f, 0.05f)
                 lastFrame[0] = nanos
                 val t = nanos / 1e9f
+                world.showFloors(rig.viewFloor)
                 world.actors.forEach { a ->
                     val rt = runtimeNow[a.agent.id]
-                    a.update(dt, t, rt?.state ?: AgentState.IDLE, rt?.handoffTo?.let { id -> world.indexById[id] })
+                    a.update(
+                        dt, t, rt?.state ?: AgentState.IDLE,
+                        rt?.handoffTo?.let { id -> world.handoffTarget(id) },
+                        rig.viewFloor,
+                    )
                 }
                 rig.update(dt, world.actors)
                 cameraNode.position = rig.position()
@@ -109,27 +121,42 @@ fun OfficeScreen(vm: AppViewModel, onClose: (() -> Unit)? = null) {
             },
         )
 
-        // Lapisan gestur: 1 jari putar, 2 jari geser + zoom.
+        // Lapisan gestur: 1 jari putar, 2 jari geser + zoom, ketukan singkat memilih agen untuk diikuti.
         Box(
             Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        val first = awaitFirstDown(requireUnconsumed = false)
+                        val startTime = first.uptimeMillis
+                        var lastTime = startTime
+                        var travelled = 0f
+                        var multi = false
                         do {
                             val ev = awaitPointerEvent()
                             val down = ev.changes.count { it.pressed }
+                            ev.changes.firstOrNull()?.let { lastTime = it.uptimeMillis }
                             if (down >= 2) {
+                                multi = true
                                 val pan = ev.calculatePan()
                                 rig.pan(pan.x, pan.y)
                                 rig.zoom(ev.calculateZoom())
                                 followId = null
+                                floorUi = rig.viewFloor
                             } else if (down == 1) {
                                 val pan = ev.calculatePan()
+                                travelled += pan.getDistance()
                                 rig.orbit(pan.x, pan.y)
                             }
                             ev.changes.forEach { if (it.positionChanged()) it.consume() }
                         } while (ev.changes.any { it.pressed })
+                        if (!multi && travelled < 24f && lastTime - startTime < 350L) {
+                            val hit = pickAgent(worldNow, rig, first.position, size.width.toFloat(), size.height.toFloat(), 72f * density)
+                            if (hit != null) {
+                                followId = hit
+                                rig.follow(hit)
+                            }
+                        }
                     }
                 },
         )
@@ -145,10 +172,19 @@ fun OfficeScreen(vm: AppViewModel, onClose: (() -> Unit)? = null) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         FilterChip(
-                            selected = followId == null,
-                            onClick = { followId = null; rig.follow(null) },
-                            label = { Text("Semua") },
+                            selected = followId == null && floorUi == 0,
+                            onClick = { followId = null; rig.follow(null); rig.showFloor(0); floorUi = 0 },
+                            label = { Text(if (world.floors > 1) "Lt 1" else "Semua") },
                         )
+                    }
+                    if (world.floors > 1) {
+                        items((1 until world.floors).toList(), key = { "lt$it" }) { f ->
+                            FilterChip(
+                                selected = followId == null && floorUi == f,
+                                onClick = { followId = null; rig.follow(null); rig.showFloor(f); floorUi = f },
+                                label = { Text("Lt ${f + 1}") },
+                            )
+                        }
                     }
                     items(active, key = { it.id }) { a ->
                         FilterChip(
@@ -175,6 +211,23 @@ fun OfficeScreen(vm: AppViewModel, onClose: (() -> Unit)? = null) {
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                             TextButton(onClick = { vm.engine.cancelPipeline() }) { Text("Batal") }
+                        }
+                    }
+                }
+                team?.let { p ->
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.95f),
+                    ) {
+                        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Tim ${p.step}/${p.total}: ${p.label}",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            TextButton(onClick = { vm.engine.cancelTeam() }) { Text("Batal") }
                         }
                     }
                 }
@@ -291,4 +344,17 @@ fun OfficeScreen(vm: AppViewModel, onClose: (() -> Unit)? = null) {
             }
         }
     }
+}
+
+/** Pilih agen terdekat dari titik ketukan (dada agen diproyeksikan ke layar); null bila tidak ada dalam [maxPx]. */
+private fun pickAgent(world: OfficeWorld, rig: CameraRig, tap: Offset, w: Float, h: Float, maxPx: Float): String? {
+    var best: String? = null
+    var bestD = maxPx
+    world.actors.forEach { a ->
+        if (!a.root.isVisible) return@forEach
+        val p = rig.project(a.worldX, a.worldY + 0.8f, a.worldZ, w, h) ?: return@forEach
+        val d = (p - tap).getDistance()
+        if (d < bestD) { bestD = d; best = a.agent.id }
+    }
+    return best
 }

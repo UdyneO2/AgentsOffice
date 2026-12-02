@@ -7,6 +7,7 @@ import com.udyneos.agentsoffice.data.Defaults
 import com.udyneos.agentsoffice.data.Draft
 import com.udyneos.agentsoffice.data.Prefs
 import com.udyneos.agentsoffice.data.ProgressEvent
+import com.udyneos.agentsoffice.data.Rank
 import com.udyneos.agentsoffice.data.SkillDoc
 import com.udyneos.agentsoffice.data.Store
 import com.udyneos.agentsoffice.llm.LlmClient
@@ -14,11 +15,17 @@ import com.udyneos.agentsoffice.llm.Msg
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 import java.util.UUID
 import kotlin.math.abs
 
@@ -57,6 +64,19 @@ class AgentEngine(
     private val _pipeline = MutableStateFlow<PipelineStatus?>(null)
     val pipeline: StateFlow<PipelineStatus?> = _pipeline
 
+    /** Kerja tim: leader membagi tugas lewat hubungan; langkah = tugas anggota yang sudah selesai. */
+    private val _team = MutableStateFlow<PipelineStatus?>(null)
+    val team: StateFlow<PipelineStatus?> = _team
+
+    private var teamJob: Job? = null
+    private val teamAgents = HashSet<String>()
+    private var teamTotal = 0
+    private var teamDone = 0
+
+    /** Antrean per agen: tugas dari beberapa pemberi tugas dikerjakan satu per satu. */
+    private val locks = HashMap<String, Mutex>()
+    private fun lockOf(id: String) = locks.getOrPut(id) { Mutex() }
+
     private var pipelineJob: Job? = null
     private var pipelineAgents: Set<String> = emptySet()
 
@@ -81,6 +101,13 @@ class AgentEngine(
         if (isBusy(agent.id)) return
         if (agent.id in pipelineAgents) {
             note("${agent.name} sedang dipakai pipeline")
+            return
+        }
+        // Leader dengan hubungan keluar: tugas biasa (tanpa perintah slash) dibagi ke tim.
+        if (parsed.skill == null && agent.rank == Rank.LEADER && !sessions.containsKey(agent.id) &&
+            linkedAgents(agent, emptySet()).isNotEmpty()
+        ) {
+            startTeam(agent, input.trim())
             return
         }
         // Perintah slash baru membatalkan sesi yang sedang berjalan.
@@ -320,6 +347,180 @@ class AgentEngine(
         return script to report.toString()
     }
 
+    // ---- kerja tim: leader membagi, co leader dan staf melanjutkan lewat handler masing-masing ----
+
+    /** Agen aktif yang boleh menerima tugas dari [agent] (hubungan keluar), tanpa agen yang sudah ada di rantai [path]. */
+    private fun linkedAgents(agent: AgentConfig, path: Set<String>): List<AgentConfig> {
+        val all = agentsProvider()
+        return agent.links.mapNotNull { id -> all.firstOrNull { it.id == id && it.enabled } }
+            .filter { it.id !in path && it.id != agent.id }
+    }
+
+    fun startTeam(leader: AgentConfig, task: String) {
+        if (task.isBlank()) return
+        if (teamJob?.isActive == true) {
+            note("Tim masih bekerja; tunggu atau batalkan dulu")
+            return
+        }
+        if (pipelineJob?.isActive == true) {
+            note("Pipeline masih berjalan")
+            return
+        }
+        teamAgents.clear()
+        teamTotal = 1
+        teamDone = 0
+        publishTeam(leader, "${leader.name} menyusun rencana", task)
+        teamJob = scope.launch {
+            try {
+                val result = runNode(leader, task, task, null, 0, setOf(leader.id))
+                note("Tim selesai: ${leader.name} menyerahkan hasil (${result.length} karakter)")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(leader, task, e)
+            } finally {
+                _team.value = null
+                // Pulihkan agen yang terputus (dibatalkan) ke IDLE.
+                teamAgents.forEach { id ->
+                    if (_runtime.value[id]?.state?.busy == true) {
+                        _runtime.update { it + (id to AgentRuntime(AgentState.IDLE, "", "")) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelTeam() {
+        teamJob?.cancel()
+    }
+
+    private fun publishTeam(agent: AgentConfig, label: String, task: String) {
+        _team.value = PipelineStatus(teamDone.coerceAtMost(teamTotal), teamTotal, label, task)
+    }
+
+    /**
+     * Satu simpul rantai tugas. Bila agen punya hubungan keluar dan kedalaman belum habis, agen memecah tugas ke
+     * penerima (paralel), menunggu hasilnya, lalu menggabungkannya. Bila tidak, agen mengerjakannya sendiri.
+     * Kegagalan satu anggota tidak menghentikan tim: hasilnya ditandai gagal dan dikirim ke atasannya.
+     */
+    private suspend fun runNode(
+        agent: AgentConfig,
+        task: String,
+        userTask: String,
+        parent: AgentConfig?,
+        depth: Int,
+        path: Set<String>,
+    ): String {
+        teamAgents += agent.id
+        return try {
+            val kids = if (depth < MAX_TEAM_DEPTH) linkedAgents(agent, path) else emptyList()
+            set(agent, AgentState.WALKING, if (parent != null) "Menerima tugas dari ${parent.name}" else "Berjalan ke meja…", task)
+            delay(700)
+
+            var assignments: List<Pair<AgentConfig, String>> = emptyList()
+            if (kids.isNotEmpty()) {
+                set(agent, AgentState.THINKING, "Membagi tugas ke ${kids.size} anggota…", task)
+                val plan = lockOf(agent.id).withLock {
+                    LlmClient.generate(prefs, agent, systemFor(agent, parent), planPrompt(task, userTask, kids))
+                }
+                assignments = parseAssignments(plan, kids)
+            }
+
+            val out: String
+            if (assignments.isEmpty()) {
+                set(agent, AgentState.READING, "Membaca tugas", task)
+                delay(500)
+                set(agent, AgentState.THINKING, "Sedang berpikir…", task)
+                out = lockOf(agent.id).withLock {
+                    LlmClient.generate(prefs, agent, systemFor(agent, parent), workPrompt(task, userTask, parent))
+                }
+            } else {
+                teamTotal += assignments.size
+                publishTeam(agent, "${agent.name} membagi ke ${assignments.size} anggota", userTask)
+                set(agent, AgentState.READING, "Menunggu ${assignments.size} anggota…", task)
+                val results = coroutineScope {
+                    assignments.map { (kid, sub) ->
+                        async { kid to runNode(kid, sub, userTask, agent, depth + 1, path + kid.id) }
+                    }.awaitAll()
+                }
+                set(agent, AgentState.THINKING, "Menggabungkan hasil tim…", task)
+                out = lockOf(agent.id).withLock {
+                    LlmClient.generate(prefs, agent, systemFor(agent, parent), mergePrompt(task, userTask, results))
+                }
+            }
+
+            set(agent, AgentState.WRITING, "Menulis hasil…", task)
+            delay(400)
+            val title = (if (parent == null) "Tim" else "Tugas dari ${parent.name}") + ": " + task.lineSequence()
+                .firstOrNull { it.isNotBlank() }.orEmpty().trim().take(50)
+            val draft = saveDraft(agent, task, null, title, out)
+            onDraftReady?.invoke(draft)
+            teamDone++
+            publishTeam(agent, "${agent.name} selesai", userTask)
+            // Serah-terima: agen berjalan ke meja atasannya, lalu kembali santai.
+            set(agent, AgentState.DONE, if (parent != null) "Hasil dikirim ke ${parent.name}" else "Hasil akhir siap", task, parent?.id)
+            scope.launch {
+                delay(HANDOFF_MS)
+                if (_runtime.value[agent.id]?.state == AgentState.DONE) settle(agent)
+            }
+            out
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            teamDone++
+            set(agent, AgentState.ERROR, e.message ?: "Terjadi kesalahan", task)
+            scope.launch {
+                delay(4000)
+                if (_runtime.value[agent.id]?.state == AgentState.ERROR) settle(agent)
+            }
+            if (parent == null) throw e
+            "[GAGAL: ${agent.name}: ${e.message ?: "kesalahan"}]"
+        }
+    }
+
+    private fun planPrompt(task: String, userTask: String, kids: List<AgentConfig>): String = buildString {
+        append("Tugas yang harus kamu urus:\n").append(task).append("\n\n")
+        if (task != userTask) append("Konteks tugas utama pengguna:\n").append(userTask.take(1500)).append("\n\n")
+        append("Anggota yang bisa kamu beri tugas (id | nama | peran | jabatan):\n")
+        kids.forEach { append("- ${it.id} | ${it.name} | ${it.role} | ${it.rank.label}\n") }
+        append("\nBagi tugas hanya ke anggota yang relevan. Tiap instruksi harus lengkap dan bisa dikerjakan sendiri tanpa melihat percakapan ini. ")
+        append("Balas HANYA dengan JSON, tanpa teks lain:\n")
+        append("{\"assignments\":[{\"agent\":\"<id>\",\"task\":\"<instruksi>\"}]}\n")
+        append("Bila tugas tidak perlu dibagi, balas {\"assignments\":[]}.")
+    }
+
+    private fun workPrompt(task: String, userTask: String, parent: AgentConfig?): String = buildString {
+        if (parent != null) append("Tugas dari ${parent.name} (${parent.rank.label}):\n")
+        append(task)
+        if (task != userTask) append("\n\nKonteks tugas utama pengguna:\n").append(userTask.take(1500))
+    }
+
+    private fun mergePrompt(task: String, userTask: String, results: List<Pair<AgentConfig, String>>): String = buildString {
+        append("Tugas:\n").append(task).append("\n\n")
+        if (task != userTask) append("Konteks tugas utama pengguna:\n").append(userTask.take(1500)).append("\n\n")
+        append("Hasil dari anggota timmu:\n")
+        results.forEach { (a, r) -> append("\n### ${a.name} (${a.role})\n").append(r.take(4000)).append('\n') }
+        append("\nGabungkan menjadi satu hasil akhir yang utuh untuk tugas di atas. Perbaiki yang kurang, jangan mengarang di luar hasil anggota, ")
+        append("dan tandai bagian yang gagal (ditandai [GAGAL]) bila ada.")
+    }
+
+    /** Ambil penugasan dari jawaban planner. Id tak dikenal diabaikan; tugas untuk agen yang sama digabung. */
+    private fun parseAssignments(text: String, kids: List<AgentConfig>): List<Pair<AgentConfig, String>> {
+        val a = text.indexOf('{')
+        val b = text.lastIndexOf('}')
+        if (a < 0 || b <= a) return emptyList()
+        val arr = runCatching { JSONObject(text.substring(a, b + 1)).optJSONArray("assignments") }.getOrNull() ?: return emptyList()
+        val merged = LinkedHashMap<String, StringBuilder>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("agent")
+            val t = o.optString("task").trim()
+            if (t.isEmpty() || kids.none { it.id == id }) continue
+            merged.getOrPut(id) { StringBuilder() }.also { if (it.isNotEmpty()) it.append("\n\n") }.append(t)
+        }
+        return merged.mapNotNull { (id, t) -> kids.firstOrNull { it.id == id }?.let { it to t.toString() } }
+    }
+
     // ---- alur satu agen ----
 
     private suspend fun start(agent: AgentConfig, input: String, parsed: Skill.Companion.Parsed) {
@@ -467,7 +668,7 @@ class AgentEngine(
         _questions.update { it - agentId }
     }
 
-    private fun systemFor(agent: AgentConfig): String {
+    private fun systemFor(agent: AgentConfig, parent: AgentConfig? = null): String {
         val sb = StringBuilder(agent.prompt)
         val voice = prefs.voice.trim()
         if (voice.isNotEmpty()) {
@@ -475,6 +676,9 @@ class AgentEngine(
         }
         if (agent.id in HOOK_AGENTS && knowledge.hooks.isNotBlank()) {
             sb.append("\n\n26 formula hook Reels (rujuk dengan nomor):\n").append(knowledge.hooks)
+        }
+        if (parent != null) {
+            sb.append("\n\nKamu menerima tugas ini dari ${parent.name} (${parent.rank.label}). Kerjakan bagianmu saja dan kembalikan hasil yang siap digabung.")
         }
         if (agent.handler.isNotBlank()) {
             sb.append("\n\nCara kamu menangani tugas yang diterima dari agen lain:\n").append(agent.handler.trim())
@@ -524,6 +728,8 @@ class AgentEngine(
     companion object {
         private const val SUMMARY_TAG = "RINGKASAN:"
         private const val MAX_ANSWERS = 10
+        private const val MAX_TEAM_DEPTH = 3
+        private const val HANDOFF_MS = 3000L
         private const val COLS = 4
         private const val FINISH_NOW = "Cukup. Tulis \"RINGKASAN:\" sekarang, jangan bertanya lagi."
         private val HOOK_AGENTS = setOf(Defaults.RISET, Defaults.PLANNER, Defaults.REEL)

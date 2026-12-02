@@ -8,7 +8,15 @@ class Prefs(ctx: Context) {
     private fun str(key: String, def: String) = sp.getString(key, def) ?: def
     private fun put(key: String, v: String) = sp.edit().putString(key, v).apply()
 
-    /** "gemini" atau "9router" */
+    var openrouterKey: String
+        get() = str("openrouter_key", "")
+        set(v) = put("openrouter_key", v)
+
+    var openrouterModel: String
+        get() = str("openrouter_model", "")
+        set(v) = put("openrouter_model", v)
+
+    /** "gemini", "9router", atau "openrouter" */
     var provider: String
         get() = str("provider", "gemini")
         set(v) = put("provider", v)

@@ -7,6 +7,7 @@ import com.udyneos.agentsoffice.data.Defaults
 import com.udyneos.agentsoffice.data.Draft
 import com.udyneos.agentsoffice.data.Prefs
 import com.udyneos.agentsoffice.data.ProgressEvent
+import com.udyneos.agentsoffice.data.SkillDoc
 import com.udyneos.agentsoffice.data.Store
 import com.udyneos.agentsoffice.llm.LlmClient
 import com.udyneos.agentsoffice.llm.Msg
@@ -61,6 +62,9 @@ class AgentEngine(
 
     /** Daftar agen terkini (urutan = urutan ruangan). Diisi AppViewModel. */
     var agentsProvider: () -> List<AgentConfig> = { emptyList() }
+
+    /** Pustaka skill (skill.md) yang diimpor pengguna; agen memakai yang dipilih di pengaturannya. */
+    var skillsProvider: () -> List<SkillDoc> = { emptyList() }
 
     /** Dipanggil setiap draft baru tersimpan (dipakai untuk auto-export /google-workspace). */
     var onDraftReady: ((Draft) -> Unit)? = null
@@ -156,7 +160,7 @@ class AgentEngine(
         if (riset != null) {
             val wantSearch = prefs.geminiSearch
             if (wantSearch && LlmClient.canSearch(prefs, riset)) outputs[Pipeline.KEY_GROUNDED] = "1"
-            else if (wantSearch) note("Google Search hanya untuk Gemini. ${riset.name} memakai provider 9router, jadi riset berupa hipotesis")
+            else if (wantSearch) note("Google Search hanya untuk Gemini. ${riset.name} memakai provider lain, jadi riset berupa hipotesis")
         }
         prefs.researchData.takeIf { it.isNotBlank() }?.let { tsv ->
             val rep = Swipe.analyse(tsv)
@@ -471,6 +475,13 @@ class AgentEngine(
         }
         if (agent.id in HOOK_AGENTS && knowledge.hooks.isNotBlank()) {
             sb.append("\n\n26 formula hook Reels (rujuk dengan nomor):\n").append(knowledge.hooks)
+        }
+        if (agent.handler.isNotBlank()) {
+            sb.append("\n\nCara kamu menangani tugas yang diterima dari agen lain:\n").append(agent.handler.trim())
+        }
+        val library = skillsProvider()
+        agent.skills.mapNotNull { id -> library.firstOrNull { it.id == id } }.forEach {
+            sb.append("\n\n# Skill: ").append(it.name).append('\n').append(it.content.take(8000))
         }
         sb.append("\n\nJawab dalam bahasa yang sama dengan permintaan pengguna. Langsung ke hasil, tanpa basa-basi.")
         return sb.toString()

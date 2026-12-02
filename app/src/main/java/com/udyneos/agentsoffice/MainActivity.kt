@@ -8,26 +8,18 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
@@ -37,8 +29,11 @@ import com.udyneos.agentsoffice.google.GoogleAuth
 import com.udyneos.agentsoffice.google.GoogleDocs
 import com.udyneos.agentsoffice.office.OfficeScreen
 import com.udyneos.agentsoffice.ui.AgentsTab
-import com.udyneos.agentsoffice.ui.DashboardTab
+import com.udyneos.agentsoffice.ui.DataTab
 import com.udyneos.agentsoffice.ui.DraftsTab
+import com.udyneos.agentsoffice.ui.FloatingMenu
+import com.udyneos.agentsoffice.ui.Panel
+import com.udyneos.agentsoffice.ui.PanelScreen
 import com.udyneos.agentsoffice.ui.SettingsTab
 import com.udyneos.agentsoffice.ui.theme.AgentsOfficeTheme
 
@@ -94,47 +89,26 @@ class MainActivity : ComponentActivity(), GoogleAuth {
     }
 }
 
-private data class TabItem(val label: String, val icon: ImageVector)
-
 @Composable
 private fun App(vm: AppViewModel = viewModel()) {
-    val tabs = remember {
-        listOf(
-            TabItem("Dashboard", Icons.Outlined.Dashboard),
-            TabItem("Agen", Icons.Outlined.Groups),
-            TabItem("Draft", Icons.Outlined.Description),
-            TabItem("Settings", Icons.Outlined.Settings),
-        )
-    }
-    var selected by rememberSaveable { mutableIntStateOf(0) }
-    var office by rememberSaveable { mutableStateOf(false) }
+    var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
 
-    BackHandler(enabled = office) { office = false }
-    if (office) {
-        OfficeScreen(vm, onClose = { office = false })
-        return
-    }
-
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                tabs.forEachIndexed { i, t ->
-                    NavigationBarItem(
-                        selected = selected == i,
-                        onClick = { selected = i },
-                        icon = { Icon(t.icon, contentDescription = t.label) },
-                        label = { Text(t.label) },
-                    )
+    BackHandler(enabled = panel != null) { panel = null }
+    Box(Modifier.fillMaxSize()) {
+        // Beranda: kantor 3D. Tombol melayang membuka Pengaturan, Artefak, Agen, dan Data.
+        OfficeScreen(vm)
+        FloatingMenu(onOpen = { panel = it }, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp))
+        panel?.let { p ->
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                PanelScreen(p.title, onBack = { panel = null }) { m ->
+                    when (p) {
+                        Panel.SETTINGS -> SettingsTab(vm, m)
+                        Panel.ARTIFACTS -> DraftsTab(vm, m)
+                        Panel.AGENTS -> AgentsTab(vm, m)
+                        Panel.DATA -> DataTab(vm, m)
+                    }
                 }
             }
-        },
-    ) { pad ->
-        val m = Modifier.padding(pad)
-        when (selected) {
-            0 -> DashboardTab(vm, m, onOpenOffice = { office = true })
-            1 -> AgentsTab(vm, m)
-            2 -> DraftsTab(vm, m)
-            else -> SettingsTab(vm, m)
         }
     }
 }

@@ -15,7 +15,21 @@ object Defaults {
     const val HUMAN = "human"
     const val REVIEW = "review"
 
-    fun agents(): List<AgentConfig> = listOf(
+    /** Peran dan hubungan template "Tim Instagram": Pandu memimpin, konten dikerjakan staf, lalu Hana dan Eka menyaring. */
+    fun template(id: String): Pair<Rank, List<String>>? = when (id) {
+        PLANNER -> Rank.LEADER to listOf(RISET, REEL, CAROUSEL, CAPTION, STORY)
+        RISET -> Rank.STAFF to emptyList()
+        REEL, CAROUSEL, CAPTION, STORY -> Rank.STAFF to listOf(HUMAN)
+        HUMAN -> Rank.CO_LEADER to listOf(REVIEW)
+        REVIEW -> Rank.CO_LEADER to emptyList()
+        else -> null
+    }
+
+    fun agents(): List<AgentConfig> = base().map { a ->
+        template(a.id)?.let { (rank, links) -> a.copy(rank = rank, links = links) } ?: a
+    }
+
+    private fun base(): List<AgentConfig> = listOf(
         AgentConfig(
             id = RISET, name = "Rina", role = "Riset Tren", room = "Ruang Riset", emoji = "🔎",
             color = 0xFF2196F3, look = 5,

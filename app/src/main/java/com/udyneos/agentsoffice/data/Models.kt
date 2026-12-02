@@ -15,6 +15,17 @@ enum class AgentState(val label: String, val emoji: String) {
     val busy: Boolean get() = this == WALKING || this == READING || this == THINKING || this == WRITING
 }
 
+/** Peran dalam tim. Tugas utama ada di leader; co leader dan staf melanjutkan perintah leader lewat handler masing-masing. */
+enum class Rank(val label: String, val emoji: String) {
+    LEADER("Leader", "👑"),
+    CO_LEADER("Co Leader", "⭐"),
+    STAFF("Staf", "🧑‍💼");
+
+    companion object {
+        fun parse(name: String?): Rank? = entries.firstOrNull { it.name == name }
+    }
+}
+
 data class AgentConfig(
     val id: String,
     val name: String,
@@ -28,6 +39,13 @@ data class AgentConfig(
     val enabled: Boolean = true,
     /** Indeks tampilan karakter 0..7 (lihat office/Looks.kt). */
     val look: Int = 0,
+    val rank: Rank = Rank.STAFF,
+    /** Id agen yang boleh menerima tugas dari agen ini (hubungan keluar). */
+    val links: List<String> = emptyList(),
+    /** Id skill dari pustaka skill (SkillDoc) yang aktif untuk agen ini. */
+    val skills: List<String> = emptyList(),
+    /** Cara agen menangani tugas yang diterima dari agen lain (handler). */
+    val handler: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("name", name); put("role", role); put("room", room)
@@ -36,11 +54,22 @@ data class AgentConfig(
         put("model", model ?: JSONObject.NULL)
         put("enabled", enabled)
         put("look", look)
+        put("rank", rank.name)
+        put("links", org.json.JSONArray(links))
+        put("skills", org.json.JSONArray(skills))
+        put("handler", handler)
     }
 
     companion object {
-        fun fromJson(o: JSONObject) = AgentConfig(
-            id = o.getString("id"),
+        private fun strings(a: org.json.JSONArray?): List<String> =
+            if (a == null) emptyList() else List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }
+
+        fun fromJson(o: JSONObject): AgentConfig {
+            val id = o.getString("id")
+            // Data lama (sebelum v2) belum punya peran dan hubungan: pakai template tim bila id-nya dikenal.
+            val tpl = Defaults.template(id)
+            return AgentConfig(
+            id = id,
             name = o.getString("name"),
             role = o.optString("role"),
             room = o.optString("room"),
@@ -51,7 +80,12 @@ data class AgentConfig(
             model = if (o.isNull("model")) null else o.optString("model").ifBlank { null },
             enabled = o.optBoolean("enabled", true),
             look = o.optInt("look", 0),
-        )
+            rank = Rank.parse(o.optString("rank")) ?: tpl?.first ?: Rank.STAFF,
+            links = if (o.has("links")) strings(o.optJSONArray("links")) else tpl?.second ?: emptyList(),
+            skills = strings(o.optJSONArray("skills")),
+            handler = o.optString("handler"),
+            )
+        }
     }
 }
 

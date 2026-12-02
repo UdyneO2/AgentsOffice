@@ -102,6 +102,20 @@ Isi **Settings > Profil niche dan suara** sekali; semua agen membacanya (setara 
 - Lint caption lokal: pratinjau 125 karakter, jumlah hashtag (maks 5), tautan, panjang, jumlah ajakan.
 - Daftar 26 formula hook (`assets/hooks.txt`) dibawa ke agen Rina, Pandu, dan Reno.
 
+## v2 (rancangan ulang) - Fase 1
+
+Beranda sekarang kantor 3D layar penuh dengan tombol melayang (Pengaturan, Artefak, Agen, Data) dan kolom perintah ke leader.
+
+- **Agen**: tambah, hapus, ubah nama, nama tugas, ruangan, rupa, prompt, dan handler. Peran Leader, Co Leader, Staf.
+  Hubungan "meneruskan tugas ke" diatur per agen. Pustaka skill: impor `skill.md` (frontmatter name dan description opsional) lalu aktifkan per agen.
+  Agen Instagram lama tersedia sebagai template ("Template Tim Instagram").
+- **Pengaturan**: OpenRouter, 9router, Gemini; tiap provider punya tombol "Dapatkan API" dan daftar model yang diambil dari provider
+  (OpenRouter `/models`, 9router `{base}/models`, Gemini `models`), dengan pencarian.
+- **Data**: niche, rekening, no WA, dan sejenisnya; nilai dienkripsi AES-GCM dengan kunci Android Keystore.
+- **Belum di Fase 1**: ruang dua lantai dengan jumlah agen bebas dan klik agen untuk mengikuti (Fase 2, sementara maksimal 8 agen),
+  leader yang memecah dan membagi tugas lewat hubungan (Fase 2), artefak mp4/mp3/pdf/jpg/zip, kirim ke model multimodal,
+  generator lewat API, dan permintaan data oleh agen dengan persetujuan (Fase 3). Tab Artefak sementara masih menampilkan draft teks.
+
 ### Fase 5: batasan yang diperbaiki (v0.5.0)
 
 - **Alat skill berjalan di perangkat.** Port Kotlin dari `hookscore.py`, `beats.py`, `detect.py`, `swipe.py`

@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.udyneos.agentsoffice.AppViewModel
 import com.udyneos.agentsoffice.data.AgentRuntime
 import com.udyneos.agentsoffice.data.AgentState
+import com.udyneos.agentsoffice.data.Rank
 import io.github.sceneview.Scene
 import io.github.sceneview.math.Position
 import io.github.sceneview.rememberCameraNode
@@ -58,7 +60,7 @@ import io.github.sceneview.rememberMaterialLoader
 import io.github.sceneview.rememberNodes
 
 @Composable
-fun OfficeScreen(vm: AppViewModel, onClose: () -> Unit) {
+fun OfficeScreen(vm: AppViewModel, onClose: (() -> Unit)? = null) {
     val agents by vm.agents.collectAsState()
     val runtime by vm.engine.runtime.collectAsState()
     val pipeline by vm.engine.pipeline.collectAsState()
@@ -67,13 +69,20 @@ fun OfficeScreen(vm: AppViewModel, onClose: () -> Unit) {
     val engine = rememberEngine()
     val materialLoader = rememberMaterialLoader(engine)
     val cameraNode = rememberCameraNode(engine) { position = Position(0f, 20f, 14f) }
-    val world = remember(engine, materialLoader) { OfficeWorld(engine, materialLoader, vm.agents.value) }
+    // Dunia dibangun ulang saat daftar agen berubah (tambah, hapus, ganti rupa).
+    val agentKey = agents.joinToString(",") { it.id + ":" + it.look }
+    val world = remember(engine, materialLoader, agentKey) { OfficeWorld(engine, materialLoader, agents) }
     val childNodes = rememberNodes { addAll(world.nodes) }
+    LaunchedEffect(world) {
+        childNodes.clear()
+        childNodes.addAll(world.nodes)
+    }
     val rig = remember { CameraRig() }
     val lastFrame = remember { longArrayOf(0L) }
 
     var followId by remember { mutableStateOf<String?>(null) }
     var input by remember { mutableStateOf("") }
+    var homeInput by remember { mutableStateOf("") }
     val active = agents.filter { it.enabled }
     val followed = active.firstOrNull { it.id == followId }
     val followedRt = followed?.let { runtime[it.id] } ?: AgentRuntime()
@@ -128,8 +137,10 @@ fun OfficeScreen(vm: AppViewModel, onClose: () -> Unit) {
         // Atas: tombol kembali + pilihan agen untuk diikuti.
         Column(Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalIconButton(onClick = onClose) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                if (onClose != null) {
+                    FilledTonalIconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                    }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -232,6 +243,48 @@ fun OfficeScreen(vm: AppViewModel, onClose: () -> Unit) {
                         FilledIconButton(
                             onClick = { vm.engine.submit(followed, input); input = "" },
                             enabled = input.isNotBlank() && !followedRt.state.busy,
+                        ) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Kirim") }
+                    }
+                }
+            }
+        }
+
+        // Bawah (saat tidak mengikuti agen): perintah ke leader.
+        if (followed == null) {
+            val leader = active.firstOrNull { it.rank == Rank.LEADER } ?: active.firstOrNull()
+            if (leader != null) {
+                val leaderRt = runtime[leader.id] ?: AgentRuntime()
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(12.dp)
+                        .fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+                ) {
+                    Row(
+                        Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = homeInput,
+                            onValueChange = { homeInput = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = {
+                                Text(
+                                    if (leaderRt.state == AgentState.WAITING) "Jawab ${leader.name}…"
+                                    else "Tugas untuk ${leader.name} (${leader.rank.label}), atau /perintah…",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            maxLines = 3,
+                        )
+                        FilledIconButton(
+                            onClick = { vm.engine.submit(leader, homeInput); homeInput = "" },
+                            enabled = homeInput.isNotBlank() && !leaderRt.state.busy,
                         ) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Kirim") }
                     }
                 }

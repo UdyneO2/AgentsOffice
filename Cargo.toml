@@ -11,7 +11,7 @@ license = "MIT"
 opt-level = "z"
 lto = true
 codegen-units = 1
-strip = true
+# strip dimatikan: strip = true menghapus section wasm-bindgen sehingga build web gagal.
 panic = "abort"
 
 # Profil dev untuk dx serve: kompilasi lebih cepat.

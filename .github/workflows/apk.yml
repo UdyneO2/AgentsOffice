@@ -101,7 +101,7 @@ jobs:
       - name: Build APK
         if: steps.ver.outputs.exists == 'false'
         run: |
-          dx bundle --platform android --release --package-types apk --package sweeper --no-default-features --features mobile
+          dx bundle --platform android --release --package-types apk --package sweeper --target aarch64-linux-android --no-default-features --features mobile
           GRADLE=$(find target/dx -name gradlew | head -n 1)
           test -n "$GRADLE" || { echo "::error::gradlew tidak ditemukan"; exit 1; }
           echo "GRADLE_DIR=$(dirname "$GRADLE")" >> "$GITHUB_ENV"
@@ -114,11 +114,18 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease
 
-      - name: Kumpulkan APK
+      - name: Kumpulkan dan periksa APK
         if: steps.ver.outputs.exists == 'false'
         run: |
-          APK=$(find "$GRADLE_DIR" -name '*.apk' -path '*release*' | head -n 1)
-          test -n "$APK" || { echo "::error::APK tidak ditemukan"; exit 1; }
+          APK=$(find "$GRADLE_DIR" -name '*.apk' -path '*release*' ! -name '*unsigned*' | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "::error::APK bertanda tangan tidak ditemukan. Daftar APK:"; find "$GRADLE_DIR" -name '*.apk'; exit 1
+          fi
+          echo "APK: $APK"
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose --print-certs "$APK" || { echo "::error::Tanda tangan APK tidak valid"; exit 1; }
+          unzip -l "$APK" | grep -E 'lib/.*\.so' || { echo "::error::APK tidak berisi library native"; exit 1; }
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/' || { echo "::error::APK tanpa arm64-v8a, tidak akan terpasang di HP"; exit 1; }
           mkdir -p dist
           cp "$APK" "dist/Sweeper-${{ steps.ver.outputs.name }}.apk"
           ls -l dist

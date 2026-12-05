@@ -1,0 +1,241 @@
+//! State global aplikasi dan aksi yang mengubahnya.
+
+use crate::{platform, store};
+use dioxus::prelude::*;
+use sweeper_core::ai::Backend;
+use sweeper_core::http::ReqwestClient;
+use sweeper_core::model::{turns_from_messages, Agent, Chat, Message, Provider, Role, Settings};
+use futures_channel::oneshot;
+use sweeper_core::orchestrator::{self, Decision, Event, Gate, Run};
+use sweeper_core::presence::{self, Clock, Status};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Chat,
+    Team,
+    Reports,
+    Settings,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct WakePrompt {
+    pub agent: String,
+    pub status: Status,
+}
+
+#[derive(Clone, Copy)]
+pub struct AppState {
+    pub tz_offset: Signal<i32>,
+    pub tick: Signal<u64>,
+    pub prompt: Signal<Option<WakePrompt>>,
+    pub prompt_tx: Signal<Option<oneshot::Sender<Decision>>>,
+    pub settings: Signal<Settings>,
+    pub chats: Signal<Vec<Chat>>,
+    pub messages: Signal<Vec<Message>>,
+    pub agents: Signal<Vec<Agent>>,
+    pub working: Signal<Option<String>>,
+    pub selected_report: Signal<Option<u64>>,
+    pub current: Signal<Option<u64>>,
+    pub next_id: Signal<u64>,
+    pub loaded: Signal<bool>,
+    pub busy: Signal<bool>,
+    pub page: Signal<Page>,
+    pub sidebar_open: Signal<bool>,
+    pub error: Signal<Option<String>>,
+}
+
+struct UiGate {
+    st: AppState,
+}
+
+impl Gate for UiGate {
+    async fn resolve(&self, agent: &Agent, status: Status) -> Decision {
+        let mut st = self.st;
+        let (tx, rx) = oneshot::channel();
+        st.prompt_tx.with_mut(|t| *t = Some(tx));
+        st.prompt.set(Some(WakePrompt { agent: agent.name.clone(), status }));
+        let d = rx.await.unwrap_or(Decision::Skip);
+        st.prompt.set(None);
+        d
+    }
+}
+
+impl AppState {
+    pub fn clock(&self) -> Clock {
+        let _ = self.tick.read();
+        Clock::from_utc(platform::now_ms(), *self.tz_offset.read())
+    }
+
+    pub fn status_of(&self, agent: &Agent) -> Status {
+        presence::status(agent, self.clock())
+    }
+
+    pub fn answer_prompt(&mut self, d: Decision) {
+        if let Some(tx) = self.prompt_tx.with_mut(|t| t.take()) {
+            let _ = tx.send(d);
+        }
+    }
+
+    pub fn wake_agent(&mut self, id: &str) {
+        let until = platform::now_ms() + presence::WAKE_MS;
+        self.agents.with_mut(|l| {
+            if let Some(a) = l.iter_mut().find(|a| a.id == id) {
+                a.woken_until = until;
+            }
+        });
+        self.save_agents();
+    }
+
+    pub fn goto(&mut self, page: Page) {
+        self.page.set(page);
+        self.sidebar_open.set(false);
+    }
+
+    pub fn new_chat(&mut self) {
+        self.current.set(None);
+        self.error.set(None);
+        self.goto(Page::Chat);
+    }
+
+    pub fn open_chat(&mut self, id: u64) {
+        self.current.set(Some(id));
+        self.error.set(None);
+        self.goto(Page::Chat);
+    }
+
+    pub fn delete_chat(&mut self, id: u64) {
+        self.chats.with_mut(|c| c.retain(|x| x.id != id));
+        self.messages.with_mut(|m| m.retain(|x| x.chat_id != id));
+        if *self.current.peek() == Some(id) {
+            self.current.set(None);
+        }
+        store::save_chats(&self.chats.peek());
+        store::save_messages(&self.messages.peek());
+    }
+
+    pub fn change_settings(&mut self, f: impl FnOnce(&mut Settings)) {
+        self.settings.with_mut(f);
+        store::save_settings(&self.settings.peek());
+    }
+
+    fn take_id(&mut self) -> u64 {
+        let id = *self.next_id.peek();
+        self.next_id.set(id + 1);
+        id
+    }
+
+    /// Pesan kesalahan bila pengaturan belum lengkap; None bila siap mengirim.
+    pub fn precheck(&self) -> Option<String> {
+        let s = self.settings.peek();
+        let p = s.provider;
+        if *self.busy.peek() {
+            return Some("Tunggu jawaban sebelumnya selesai.".into());
+        }
+        if p.needs_key() && s.api_key(p).trim().is_empty() {
+            return Some(format!("Isi API key {} di Pengaturan dulu.", p.label()));
+        }
+        if s.model(p).trim().is_empty() {
+            return Some("Pilih model di Pengaturan (tekan Ambil daftar model).".into());
+        }
+        None
+    }
+
+    fn push_message(&mut self, chat_id: u64, role: Role, agent: &str, text: String) {
+        let id = self.take_id();
+        let now = platform::now_ms();
+        self.messages.with_mut(|m| {
+            m.push(Message { id, chat_id, role, agent: agent.to_string(), text, created_at: now })
+        });
+        self.chats.with_mut(|c| {
+            if let Some(chat) = c.iter_mut().find(|c| c.id == chat_id) {
+                chat.updated_at = now;
+            }
+        });
+        store::save_messages(&self.messages.peek());
+        store::save_chats(&self.chats.peek());
+    }
+
+    /// Phase 1: Leader menjawab sendiri.
+    pub async fn send(mut self, text: String) {
+        let text = text.trim().to_string();
+        if text.is_empty() || self.precheck().is_some() {
+            return;
+        }
+        self.error.set(None);
+
+        let existing = *self.current.peek();
+        let chat_id = match existing {
+            Some(id) => id,
+            None => {
+                let id = self.take_id();
+                let title: String = text.chars().take(40).collect();
+                self.chats.with_mut(|c| {
+                    c.push(Chat { id, title, updated_at: platform::now_ms() })
+                });
+                self.current.set(Some(id));
+                id
+            }
+        };
+        self.push_message(chat_id, Role::User, "Kamu", text.clone());
+        self.busy.set(true);
+
+        let settings = self.settings.peek().clone();
+        let p: Provider = settings.provider;
+        let key = settings.api_key(p).to_string();
+        let base = settings.base_url(p);
+        let models = sweeper_core::ai::model_candidates(settings.model(p), settings.models(p), settings.fallback);
+        // Riwayat tanpa pertanyaan yang baru saja ditambahkan.
+        let mut history: Vec<Message> =
+            self.messages.peek().iter().filter(|m| m.chat_id == chat_id).cloned().collect();
+        history.pop();
+        let turns = turns_from_messages(&history);
+        let team = self.agents.peek().clone();
+
+        let backend = Backend { provider: p, api_key: &key, base_url: &base };
+        let gate = UiGate { st: self };
+        let clock = Clock::from_utc(platform::now_ms(), *self.tz_offset.peek());
+        let job = Run { backend: &backend, models: &models, team: &team, max_steps: settings.steps(), clock, gate: &gate };
+        let mut me = self;
+        let result = orchestrator::run(&ReqwestClient::new(), &job, &text, &turns, &mut |ev| match ev {
+            Event::Working(name) => me.working.set(Some(name)),
+            Event::Plan(steps) => {
+                let list: Vec<String> =
+                    steps.iter().enumerate().map(|(i, s)| format!("{}. {}: {}", i + 1, s.agent, s.task)).collect();
+                me.push_message(chat_id, Role::Plan, "Leader", list.join("\n"));
+            }
+            Event::Handoff { from, to } => me.push_message(chat_id, Role::Handoff, &from, format!("{from} menyerahkan ke {to}")),
+            Event::Step { agent, text } => me.push_message(chat_id, Role::Step, &agent, text),
+            Event::Woke(name) => {
+                let found = me.agents.peek().iter().find(|a| a.name == name).map(|a| a.id.clone());
+                if let Some(id) = found {
+                    me.wake_agent(&id);
+                }
+                me.push_message(chat_id, Role::Handoff, &name, format!("{name} dibangunkan (lembur 1 jam)"));
+            }
+            Event::Skipped { agent, reason } => {
+                me.push_message(chat_id, Role::Handoff, &agent, format!("{agent} dilewati: {reason}"))
+            }
+            Event::Final(text) => me.push_message(chat_id, Role::Final, "Leader", text),
+            Event::Report { title, body } => me.push_message(chat_id, Role::Report, &title, body),
+        })
+        .await;
+        if let Err(e) = result {
+            self.error.set(Some(e.to_string()));
+        }
+        self.working.set(None);
+        self.prompt.set(None);
+        self.busy.set(false);
+    }
+
+    pub fn save_agents(&self) {
+        store::save_agents(&self.agents.peek());
+    }
+
+    pub fn delete_report(&mut self, id: u64) {
+        self.messages.with_mut(|m| m.retain(|x| x.id != id));
+        if *self.selected_report.peek() == Some(id) {
+            self.selected_report.set(None);
+        }
+        store::save_messages(&self.messages.peek());
+    }
+}

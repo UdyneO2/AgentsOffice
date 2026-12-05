@@ -1,0 +1,342 @@
+//! Tipe data yang dipakai bersama oleh core dan UI.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    Gemini,
+    OpenRouter,
+    NineRouter,
+}
+
+impl Provider {
+    pub const ALL: [Provider; 3] = [Provider::Gemini, Provider::OpenRouter, Provider::NineRouter];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Provider::Gemini => "gemini",
+            Provider::OpenRouter => "openrouter",
+            Provider::NineRouter => "ninerouter",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Provider::Gemini => "Gemini",
+            Provider::OpenRouter => "OpenRouter",
+            Provider::NineRouter => "9router",
+        }
+    }
+
+    pub fn default_base(self) -> &'static str {
+        match self {
+            Provider::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+            Provider::OpenRouter => "https://openrouter.ai/api/v1",
+            Provider::NineRouter => "http://localhost:20128/v1",
+        }
+    }
+
+    /// Halaman untuk membuat API key. 9router berjalan lokal, jadi tidak ada.
+    pub fn key_url(self) -> Option<&'static str> {
+        match self {
+            Provider::Gemini => Some("https://aistudio.google.com/apikey"),
+            Provider::OpenRouter => Some("https://openrouter.ai/keys"),
+            Provider::NineRouter => None,
+        }
+    }
+
+    pub fn needs_key(self) -> bool {
+        self != Provider::NineRouter
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProviderConfig {
+    pub api_key: String,
+    pub base_url: String,
+    pub model: String,
+    /// Daftar model terakhir yang berhasil diambil; juga dipakai untuk fallback.
+    pub models: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub provider: Provider,
+    /// Hanya model gratis (":free"), berlaku untuk OpenRouter.
+    pub free_only: bool,
+    /// Coba model lain dari daftar bila model utama kena limit.
+    pub fallback: bool,
+    /// Batas langkah agen per pertanyaan (1..=8).
+    pub max_steps: u8,
+    configs: BTreeMap<String, ProviderConfig>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            provider: Provider::OpenRouter,
+            free_only: true,
+            fallback: true,
+            max_steps: 6,
+            configs: BTreeMap::new(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn config(&self, p: Provider) -> ProviderConfig {
+        self.configs.get(p.id()).cloned().unwrap_or_default()
+    }
+
+    pub fn config_mut(&mut self, p: Provider) -> &mut ProviderConfig {
+        self.configs.entry(p.id().to_string()).or_default()
+    }
+
+    pub fn api_key(&self, p: Provider) -> &str {
+        self.configs.get(p.id()).map(|c| c.api_key.as_str()).unwrap_or("")
+    }
+
+    pub fn model(&self, p: Provider) -> &str {
+        self.configs.get(p.id()).map(|c| c.model.as_str()).unwrap_or("")
+    }
+
+    pub fn models(&self, p: Provider) -> &[String] {
+        self.configs.get(p.id()).map(|c| c.models.as_slice()).unwrap_or(&[])
+    }
+
+    /// Base URL yang dipakai; kosong berarti bawaan provider.
+    pub fn base_url(&self, p: Provider) -> String {
+        match self.configs.get(p.id()) {
+            Some(c) if !c.base_url.trim().is_empty() => c.base_url.trim().to_string(),
+            _ => p.default_base().to_string(),
+        }
+    }
+
+    pub fn steps(&self) -> usize {
+        self.max_steps.clamp(1, 8) as usize
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Chat {
+    pub id: u64,
+    pub title: String,
+    pub updated_at: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Pertanyaan pengguna.
+    User,
+    /// Jawaban akhir Leader.
+    Final,
+    /// Output satu agen.
+    Step,
+    /// Rencana kerja Leader.
+    Plan,
+    /// Penanda serah-terima antar agen.
+    Handoff,
+    /// Laporan tersimpan (agent = judul, text = isi Markdown).
+    Report,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: u64,
+    pub chat_id: u64,
+    pub role: Role,
+    pub agent: String,
+    pub text: String,
+    pub created_at: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnRole {
+    User,
+    Assistant,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turn {
+    pub role: TurnRole,
+    pub text: String,
+}
+
+impl Turn {
+    pub fn user(text: impl Into<String>) -> Self {
+        Turn { role: TurnRole::User, text: text.into() }
+    }
+}
+
+/// Riwayat percakapan untuk dikirim ke model: hanya pertanyaan pengguna dan jawaban akhir Leader.
+pub fn turns_from_messages(messages: &[Message]) -> Vec<Turn> {
+    messages
+        .iter()
+        .filter_map(|m| match m.role {
+            Role::User => Some(Turn { role: TurnRole::User, text: m.text.clone() }),
+            Role::Final => Some(Turn { role: TurnRole::Assistant, text: m.text.clone() }),
+            _ => None,
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    /// Job singkat, dibaca Leader saat membuat rencana.
+    pub role: String,
+    pub prompt: String,
+    pub is_leader: bool,
+    /// Jam masuk, menit sejak 00:00 (bawaan 08:00).
+    #[serde(default = "default_start")]
+    pub start_min: u16,
+    /// Jam pulang, menit sejak 00:00 (bawaan 17:00).
+    #[serde(default = "default_end")]
+    pub end_min: u16,
+    /// Dibangunkan di luar jam kerja sampai waktu ini (ms epoch); 0 = tidak.
+    #[serde(default)]
+    pub woken_until: u64,
+}
+
+fn default_start() -> u16 {
+    8 * 60
+}
+fn default_end() -> u16 {
+    17 * 60
+}
+
+impl Agent {
+    pub fn leader() -> Agent {
+        Agent {
+            id: "leader".into(),
+            name: "Leader".into(),
+            role: "Memimpin tim, membagi tugas, merangkum hasil".into(),
+            prompt: "Kamu adalah Leader di kantor AI bernama Sweeper. Pahami kebutuhan pengguna, \
+                     lalu jawab dengan jelas dan ringkas dalam Bahasa Indonesia. \
+                     Jika permintaan kurang jelas, ajukan satu pertanyaan klarifikasi."
+                .into(),
+            is_leader: true,
+            start_min: default_start(),
+            end_min: default_end(),
+            woken_until: 0,
+        }
+    }
+
+    pub fn member(id: &str, name: &str, role: &str, prompt: &str) -> Agent {
+        Agent {
+            id: id.into(),
+            name: name.into(),
+            role: role.into(),
+            prompt: prompt.into(),
+            is_leader: false,
+            start_min: default_start(),
+            end_min: default_end(),
+            woken_until: 0,
+        }
+    }
+}
+
+/// Tim bawaan: Leader dan empat anggota.
+pub fn default_team() -> Vec<Agent> {
+    vec![
+        Agent::leader(),
+        Agent::member(
+            "researcher",
+            "Researcher",
+            "Mengumpulkan dan menyusun informasi, fakta, dan perbandingan",
+            "Kamu Researcher. Kumpulkan informasi yang relevan dari pengetahuanmu, susun rapi dengan poin-poin. \
+             Kamu TIDAK punya akses internet: jangan mengaku mencari di web, dan tandai bila informasi mungkin sudah usang.",
+        ),
+        Agent::member(
+            "writer",
+            "Writer",
+            "Menulis naskah, draf, dan teks yang enak dibaca",
+            "Kamu Writer. Tulis teks yang jelas, runtut, dan enak dibaca berdasarkan bahan yang diberikan.",
+        ),
+        Agent::member(
+            "reviewer",
+            "Reviewer",
+            "Memeriksa kualitas, kesalahan, dan celah pada hasil kerja",
+            "Kamu Reviewer. Periksa hasil kerja sebelumnya: sebutkan kesalahan, celah, dan perbaikan konkret.",
+        ),
+        Agent::member(
+            "designer",
+            "Designer",
+            "Memberi ide tampilan, struktur, dan pengalaman pengguna",
+            "Kamu Designer. Beri usulan tampilan, tata letak, dan alur pengguna yang konkret dan bisa langsung dikerjakan.",
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_roundtrip_and_defaults() {
+        let mut s = Settings::default();
+        assert_eq!(s.provider, Provider::OpenRouter);
+        assert_eq!(s.base_url(Provider::Gemini), "https://generativelanguage.googleapis.com/v1beta");
+        s.config_mut(Provider::Gemini).api_key = "k".into();
+        s.config_mut(Provider::Gemini).base_url = "  https://x.test/v1  ".into();
+        assert_eq!(s.api_key(Provider::Gemini), "k");
+        assert_eq!(s.base_url(Provider::Gemini), "https://x.test/v1");
+        let json = serde_json::to_string(&s).unwrap();
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn settings_tolerate_missing_and_unknown_fields() {
+        let s: Settings = serde_json::from_str(r#"{"provider":"gemini","extra":1}"#).unwrap();
+        assert_eq!(s.provider, Provider::Gemini);
+        assert!(s.free_only && s.fallback);
+        assert_eq!(s.steps(), 6);
+        let empty: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty, Settings::default());
+    }
+
+    #[test]
+    fn steps_are_clamped() {
+        let mut s = Settings::default();
+        s.max_steps = 0;
+        assert_eq!(s.steps(), 1);
+        s.max_steps = 99;
+        assert_eq!(s.steps(), 8);
+    }
+
+    #[test]
+    fn history_keeps_only_user_and_final() {
+        let mk = |id, role, text: &str| Message {
+            id,
+            chat_id: 1,
+            role,
+            agent: "x".into(),
+            text: text.into(),
+            created_at: 0,
+        };
+        let msgs = vec![
+            mk(1, Role::User, "tanya"),
+            mk(2, Role::Plan, "rencana"),
+            mk(3, Role::Handoff, "serah"),
+            mk(4, Role::Step, "kerja"),
+            mk(5, Role::Final, "jawab"),
+            mk(6, Role::Report, "# lap"),
+        ];
+        let turns = turns_from_messages(&msgs);
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[0], Turn::user("tanya"));
+        assert_eq!(turns[1].role, TurnRole::Assistant);
+    }
+
+    #[test]
+    fn role_serializes_snake_case() {
+        assert_eq!(serde_json::to_string(&Role::Handoff).unwrap(), "\"handoff\"");
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "sweeper-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Logika inti Sweeper: provider AI, orkestrasi tim, jadwal agen, update. Tanpa UI, bisa diuji di host."
+
+[features]
+default = ["reqwest-client"]
+reqwest-client = ["dep:reqwest"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json"], optional = true }
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
+
+[dev-dependencies]
+futures = { version = "0.3", default-features = false, features = ["executor"] }

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Panduan Sweeper</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site">
+    <h1>Sweeper</h1>
+    <p>Kantor chat AI bertim untuk web dan Android. Panduan pemakaian.</p>
+  </header>
+  <nav class="site">
+    <a href="index.html">Panduan</a>
+    <a href="../">Buka app web</a>
+    <a href="viewer.html">Viewer laporan</a>
+  </nav>
+
+  <main>
+    <section class="card">
+      <h2>Cara kerja</h2>
+      <p>Kamu bertanya, lalu Leader membuat rencana dan membagi tugas ke anggota tim sesuai job masing-masing.
+        Tiap agen mengerjakan bagiannya dan menyerahkan laporan ke agen berikutnya. Di akhir, Leader merangkum
+        jawaban untukmu dan laporan lengkap tersimpan di tab Laporan.</p>
+      <p>Pertanyaan sederhana dijawab Leader langsung tanpa tim.</p>
+    </section>
+
+    <section class="card">
+      <h2>Mulai cepat</h2>
+      <ol>
+        <li>Pakai <a href="../">app web</a> langsung di browser, atau pasang APK dari halaman Releases repo ini.</li>
+        <li>Buka <strong>Pengaturan</strong>, pilih provider: Gemini, OpenRouter, atau 9router.</li>
+        <li>Isi API key. Untuk Gemini ambil di Google AI Studio, untuk OpenRouter di <code>openrouter.ai/keys</code>.</li>
+        <li>Tekan <strong>Ambil daftar model</strong>, lalu pilih satu model. Di OpenRouter, nyalakan "Hanya model gratis" agar hanya model <code>:free</code> yang muncul.</li>
+        <li>Kembali ke chat dan ajukan pertanyaan.</li>
+      </ol>
+      <p>API key disimpan lokal di perangkat atau browsermu dan tidak pernah masuk ke repo. Di versi web, key tersimpan di
+        localStorage browser, jadi jangan dipakai di komputer umum.</p>
+    </section>
+
+    <section class="card">
+      <h2>Model gratis dan limit</h2>
+      <p>Model gratis punya batas permintaan. Satu pertanyaan memakai <em>langkah agen + 2</em> panggilan AI
+        (rencana, tiap agen, ringkasan). Atur <strong>Maksimal langkah agen</strong> di Pengaturan (1 sampai 8, bawaan 6).</p>
+      <p>Jika model utama kena limit, Sweeper otomatis mencoba sampai 3 model lain dari daftar yang sudah kamu ambil
+        .</p>
+      <p>Leader harus membalas dengan JSON untuk membuat rencana. Model yang sangat kecil kadang tidak patuh;
+        jika itu terjadi, Leader menjawab sendiri tanpa tim. Pilih model yang lebih besar bila sering begitu.</p>
+    </section>
+
+    <section class="card">
+      <h2>Tim dan jam kerja</h2>
+      <p>Di tab <strong>Tim</strong> kamu bisa menambah, mengubah, atau menghapus agen. Isi <em>Job singkat</em> dibaca Leader
+        saat memilih siapa yang mengerjakan apa, jadi tulis dengan jelas. Leader tidak bisa dihapus.</p>
+      <table>
+        <tr><th>Waktu (jam perangkat)</th><th>Status</th></tr>
+        <tr><td>Di luar jam kerja agen (bawaan 08:00-17:00)</td><td>Tidur</td></tr>
+        <tr><td>10:00-10:15 dan 15:00-15:15</td><td>Ngopi</td></tr>
+        <tr><td>12:00-13:00</td><td>Makan siang</td></tr>
+        <tr><td>Selain itu</td><td>Bekerja</td></tr>
+      </table>
+      <p>Jam masuk dan pulang tiap agen bisa diubah di tab Tim (ketuk agennya). Leader selalu siaga.</p>
+      <p>Jika Leader memilih agen yang sedang tidur, makan, atau ngopi, kamu ditanya: <strong>Bangunkan</strong>
+        (agen lembur selama 1 jam) atau <strong>Lewati</strong> (rantai lanjut tanpa dia, dan laporan mencatatnya).
+        Tombol Bangunkan juga ada di tab Tim. Jam ngopi dan makan siang tetap.</p>
+    </section>
+
+    <section class="card">
+      <h2>Laporan dan ekspor</h2>
+      <p>Buka tab Laporan, pilih laporan, lalu tekan <strong>Unduh .md</strong> atau <strong>Salin</strong>.
+        Buka file <code>.md</code> di <a href="viewer.html">Viewer laporan</a> untuk membaca atau mencetaknya sebagai PDF.
+        Di APK, tombol unduh bergantung pada WebView perangkat; bila tidak berjalan, pakai Salin.</p>
+    </section>
+
+    <section class="card">
+      <h2>Update app</h2>
+      <p>Versi web selalu yang terbaru: muat ulang halaman. Di APK, buka Pengaturan lalu <strong>Cek update</strong>;
+        app membandingkan versinya dengan release terbaru di GitHub dan membuka tautan unduhan APK. Izinkan
+        "install app tak dikenal" bila diminta.</p>
+
+      <h3>Merilis versi baru (untuk pengembang)</h3>
+      <ol>
+        <li>Sekali saja: jalankan <code>scripts/setup-signing.sh</code> untuk membuat keystore dan mengisi 4 GitHub Secrets.</li>
+        <li>Naikkan <code>version</code> di <code>Cargo.toml</code> lalu push ke <code>main</code>.</li>
+        <li>GitHub Actions menerbitkan web ke Pages dan APK bertanda tangan ke Releases sebagai <code>v&lt;versi&gt;</code>.</li>
+      </ol>
+      <p>Keystore dan password tidak ada di repo. Simpan cadangan keystore: tanpa itu APK lama tidak bisa di-update.</p>
+    </section>
+
+    <section class="card">
+      <h2>Privasi</h2>
+      <ul>
+        <li>Pesan dikirim langsung dari perangkatmu ke provider AI pilihanmu.</li>
+        <li>Riwayat chat dan laporan disimpan lokal di perangkat.</li>
+        <li>Viewer di situs ini membaca file di browser kamu saja.</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

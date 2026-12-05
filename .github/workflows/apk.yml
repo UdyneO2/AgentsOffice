@@ -1,0 +1,121 @@
+name: APK
+
+# Butuh 4 Secrets (jalankan scripts/setup-signing.sh sekali untuk membuatnya):
+# KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      SWEEPER_REPO: ${{ github.repository }}
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cek secret penanda tangan
+        run: |
+          missing=""
+          for v in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Secret belum diisi:$missing. Jalankan scripts/setup-signing.sh di komputermu (butuh gh CLI dan keytool), lalu jalankan ulang workflow."
+            exit 1
+          fi
+
+      - name: Baca versi
+        id: ver
+        run: |
+          V=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          echo "name=$V" >> "$GITHUB_OUTPUT"
+          IFS=. read -r MA MI PA <<< "$V"
+          echo "code=$((MA*10000 + MI*100 + PA))" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Lewati bila rilis sudah ada
+        if: steps.ver.outputs.exists == 'true'
+        run: echo "Rilis v${{ steps.ver.outputs.name }} sudah ada. Naikkan version di Cargo.toml untuk rilis baru."
+
+      - uses: actions/setup-java@v4
+        if: steps.ver.outputs.exists == 'false'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        if: steps.ver.outputs.exists == 'false'
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.ver.outputs.exists == 'false'
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: Swatinem/rust-cache@v2
+        if: steps.ver.outputs.exists == 'false'
+      - uses: cargo-bins/cargo-binstall@main
+        if: steps.ver.outputs.exists == 'false'
+      - name: Install dx
+        if: steps.ver.outputs.exists == 'false'
+        run: cargo binstall dioxus-cli@0.7.10 --no-confirm --force
+
+      - name: Siapkan NDK
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          sdkmanager --install "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/26.3.11579264" >> "$GITHUB_ENV"
+
+      - name: Pasang keystore
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > sweeper.jks
+          cat >> Dioxus.toml <<TOML
+
+          [bundle.android]
+          jks_file = "sweeper.jks"
+          jks_password = "$KEYSTORE_PASSWORD"
+          key_alias = "$KEY_ALIAS"
+          key_password = "$KEY_PASSWORD"
+          TOML
+
+      - name: Build APK
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          dx bundle --platform android --release --package-types apk --package sweeper --no-default-features --features mobile
+          GRADLE=$(find target/dx -name gradlew | head -n 1)
+          test -n "$GRADLE" || { echo "::error::gradlew tidak ditemukan"; exit 1; }
+          echo "GRADLE_DIR=$(dirname "$GRADLE")" >> "$GITHUB_ENV"
+
+      - name: Set versionCode lalu bangun ulang
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          cd "$GRADLE_DIR"
+          sed -i "s/versionCode = [0-9]*/versionCode = ${{ steps.ver.outputs.code }}/" app/build.gradle.kts
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Kumpulkan APK
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          APK=$(find "$GRADLE_DIR" -name '*.apk' -path '*release*' | head -n 1)
+          test -n "$APK" || { echo "::error::APK tidak ditemukan"; exit 1; }
+          mkdir -p dist
+          cp "$APK" "dist/Sweeper-${{ steps.ver.outputs.name }}.apk"
+          ls -l dist
+
+      - name: Terbitkan rilis
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.ver.outputs.name }}" "dist/Sweeper-${{ steps.ver.outputs.name }}.apk" \
+            --title "Sweeper ${{ steps.ver.outputs.name }}" --generate-notes

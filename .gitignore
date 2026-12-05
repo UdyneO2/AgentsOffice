@@ -1,8 +1,7 @@
-*.iml
-.gradle/
-build/
-local.properties
-.idea/
-.DS_Store
+/target
+/dist
 *.jks
 *.keystore
+.env
+.env.*
+local.properties

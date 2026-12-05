@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Viewer laporan - Sweeper</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site noprint">
+    <h1>Viewer laporan</h1>
+    <p>Buka file <code>.md</code> hasil ekspor dari app Sweeper.</p>
+  </header>
+  <nav class="site noprint">
+    <a href="index.html">Panduan</a>
+    <a href="viewer.html">Viewer</a>
+  </nav>
+
+  <main>
+    <section class="card noprint">
+      <div id="drop" class="drop">
+        <p>Tarik file laporan ke sini, atau</p>
+        <label class="button">
+          Pilih file .md
+          <input id="picker" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden>
+        </label>
+      </div>
+      <h3>Atau tempel isi laporan</h3>
+      <textarea id="paste" rows="5" style="width:100%;border-radius:12px;padding:10px;font:inherit" placeholder="# Judul laporan"></textarea>
+      <div class="actions">
+        <button id="show" class="button secondary" type="button">Tampilkan</button>
+      </div>
+      <p id="status" class="noprint" style="color:var(--muted);margin-bottom:0"></p>
+      <p style="color:var(--muted);font-size:.9rem;margin-bottom:0">
+        File dibaca dan ditampilkan di browser kamu saja, tidak dikirim ke server mana pun.
+      </p>
+    </section>
+
+    <div id="actions" class="actions noprint" hidden>
+      <button id="print" class="button" type="button">Cetak / simpan PDF</button>
+      <button id="clear" class="button secondary" type="button">Bersihkan</button>
+    </div>
+
+    <article id="output" class="card"></article>
+  </main>
+
+  <script src="render.js"></script>
+  <script src="viewer.js"></script>
+</body>
+</html>

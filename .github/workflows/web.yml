@@ -1,0 +1,50 @@
+name: Web
+
+# Aktifkan dulu: Settings > Pages > Source: GitHub Actions.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: cargo-bins/cargo-binstall@main
+      - name: Install dx
+        run: cargo binstall dioxus-cli@0.7.10 --no-confirm --force
+      - name: Build web
+        env:
+          SWEEPER_REPO: ${{ github.repository }}
+        run: |
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          dx bundle --platform web --release --package sweeper --base-path "$REPO_NAME"
+          OUT=$(find target/dx -type d -name public | head -n 1)
+          test -n "$OUT" || { echo "Folder public tidak ditemukan"; exit 1; }
+          cp "$OUT/index.html" "$OUT/404.html"
+          mkdir -p "$OUT/docs" && cp docs/* "$OUT/docs/"
+          touch "$OUT/.nojekyll"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ env.OUT }}
+      - id: deployment
+        uses: actions/deploy-pages@v4

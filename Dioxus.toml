@@ -1,0 +1,9 @@
+[application]
+name = "sweeper"
+
+[web.app]
+title = "Sweeper"
+
+[bundle]
+identifier = "com.udyneos.sweeper"
+publisher = "Udyneos"

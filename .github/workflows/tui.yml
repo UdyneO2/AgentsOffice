@@ -1,0 +1,109 @@
+name: TUI
+
+# Build binary Mode Code (`sweeper`, crate sweeper-tui) untuk Linux desktop dan
+# Termux (Android aarch64). Hasilnya berupa artifact di halaman run; tidak dibuat
+# rilis baru di sini supaya tidak bertabrakan dengan workflow APK.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/tui.yml"
+  pull_request:
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/tui.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uji:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt -p sweeper-tui --check
+      - name: Clippy
+        run: cargo clippy -p sweeper-tui --all-targets -- -D warnings
+      - name: Tes
+        run: cargo test -p sweeper-tui
+
+  build:
+    needs: uji
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux desktop biasa.
+          - target: x86_64-unknown-linux-gnu
+            nama: linux-x86_64
+          # Termux: binary Android/bionic, dijalankan langsung tanpa proot.
+          - target: aarch64-linux-android
+            nama: termux-aarch64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Siapkan NDK untuk Termux
+        if: matrix.target == 'aarch64-linux-android'
+        run: |
+          # Runner ubuntu-latest sudah membawa Android SDK dan NDK; pakai yang ada.
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            NDK=$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            yes | "$SDK"/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
+            "$SDK"/cmdline-tools/latest/bin/sdkmanager --install "ndk;26.3.11579264"
+            NDK="$SDK/ndk/26.3.11579264"
+          fi
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC="$BIN/aarch64-linux-android24-clang"
+          if [ ! -x "$CC" ]; then
+            echo "::error::clang NDK tidak ditemukan di $BIN"
+            exit 1
+          fi
+          echo "NDK=$NDK"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CC" >> "$GITHUB_ENV"
+          echo "CC_aarch64_linux_android=$CC" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$BIN/llvm-ar" >> "$GITHUB_ENV"
+
+      - name: Build rilis
+        run: cargo build --release -p sweeper-tui --target ${{ matrix.target }}
+
+      - name: Periksa dan kemas
+        run: |
+          BIN="target/${{ matrix.target }}/release/sweeper"
+          if [ ! -x "$BIN" ]; then
+            echo "::error::binary sweeper tidak ditemukan di $BIN"
+            exit 1
+          fi
+          if [ "${{ matrix.target }}" = "x86_64-unknown-linux-gnu" ]; then
+            "$BIN" --help > /dev/null || { echo "::error::sweeper --help gagal"; exit 1; }
+          fi
+          mkdir -p dist
+          tar -czf "dist/sweeper-${{ matrix.nama }}.tar.gz" -C "$(dirname "$BIN")" sweeper
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sweeper-${{ matrix.nama }}
+          path: dist/*.tar.gz
+          if-no-files-found: error

@@ -172,6 +172,7 @@ pub struct App {
     pub messages: Vec<Message>,
     pub input: String,
     pub input_cursor: usize,
+    pub auto_index: usize,
     pub status: String,
     pub scroll: u16,
     pub quit: bool,
@@ -226,6 +227,7 @@ impl App {
             messages: vec![],
             input: String::new(),
             input_cursor: 0,
+            auto_index: 0,
             status: "siap".to_string(),
             scroll: u16::MAX,
             quit: false,
@@ -436,6 +438,21 @@ impl App {
         starts
     }
 
+    pub fn auto_recommend(&mut self) {
+        const PROMPTS: [&str; 4] = [
+            "Brainstorm 3 pendekatan untuk masalah ini, bandingkan, dan rekomendasikan yang terbaik.",
+            "Review kode yang baru diubah: cari bug, risiko, dan perbaikan kecil.",
+            "Jelaskan perubahan terakhir secara ringkas dan dampaknya.",
+            "Buat rencana langkah demi langkah untuk tugas ini.",
+        ];
+        let prompt = PROMPTS[self.auto_index % PROMPTS.len()];
+        self.auto_index = self.auto_index.wrapping_add(1);
+        self.input = prompt.to_string();
+        self.input_cursor = self.input.chars().count();
+        self.scroll = u16::MAX;
+        self.status = "rekomendasi diisi; edit lalu Enter".into();
+    }
+
     /// Menangani satu baris masukan: perintah garis miring atau pesan biasa.
     pub fn submit(&mut self) {
         let line = self.input.trim().to_string();
@@ -569,6 +586,7 @@ impl App {
                 self.record = record;
                 self.status = "percakapan dikosongkan".into();
             }
+            "/auto" => self.auto_recommend(),
             "/quit" => self.quit = true,
             other => {
                 self.status = format!("perintah tidak dikenal: {other}");
@@ -801,7 +819,11 @@ impl App {
             return;
         }
         if let Some(label) = ui::hint_at(area, col, row) {
-            self.command(label);
+            if label == "AUTO" {
+                self.auto_recommend();
+            } else {
+                self.command(label);
+            }
         }
     }
 

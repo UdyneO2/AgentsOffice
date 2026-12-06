@@ -5,6 +5,7 @@
 //! sederhana untuk model yang tidak mendukung tool (`json_protocol_prompt` di system).
 
 use crate::ai::{self, AiError, AssistantReply, Backend, ChatTurn, HttpClient};
+use crate::failover::Failover;
 use crate::tools::{self, Approver, ToolEvent, ToolOutcome, ToolSpec, Toolbox};
 
 /// Pengaturan loop.
@@ -83,17 +84,24 @@ pub struct Session<'a, C, T, A> {
     pub system: &'a str,
     pub toolbox: &'a T,
     pub approver: &'a A,
+    /// Bila diisi, kegagalan/kuota habis pindah otomatis lintas provider.
+    pub failover: Option<&'a Failover<'a>>,
 }
 
 async fn ask<C: HttpClient>(
     client: &C,
     backend: &Backend<'_>,
     models: &[String],
+    failover: Option<&Failover<'_>>,
     index: &mut usize,
     system: &str,
     turns: &[ChatTurn],
     tools: &[ToolSpec],
 ) -> Result<AssistantReply, AiError> {
+    if let Some(fo) = failover {
+        let primary = models.get(*index).map(|m| (backend.provider, m.clone()));
+        return fo.chat_tools(client, primary, system, turns, tools).await.map(|(_, r)| r);
+    }
     let mut last = None;
     for (i, model) in models.iter().enumerate().skip(*index) {
         match ai::chat_tools(client, backend, model, system, turns, tools).await {
@@ -184,7 +192,7 @@ where
 
         loop {
             let reply =
-                ask(self.client, self.backend, self.models, &mut index, &system, &turns, &offered)
+                ask(self.client, self.backend, self.models, self.failover, &mut index, &system, &turns, &offered)
                     .await?;
             let text = reply.text;
             let mut calls = reply.calls;
@@ -336,6 +344,7 @@ mod tests {
             system: "SYS",
             toolbox: desk,
             approver: &yes,
+            failover: None,
         };
         let mut events = vec![];
         let res = block_on(session.run(prompt, &mut |e| events.push(e)));
@@ -358,6 +367,7 @@ mod tests {
             system: "SYS",
             toolbox,
             approver: &yes,
+            failover: None,
         };
         block_on(session.run("halo", &mut |_| {}))
     }
@@ -534,6 +544,7 @@ mod tests {
             system: "SYS",
             toolbox: &desk,
             approver: &yes,
+            failover: None,
         };
 
         let (first, history) =
@@ -574,6 +585,7 @@ mod tests {
             system: "SYS",
             toolbox: &desk,
             approver: &yes,
+            failover: None,
         };
 
         let (first, history) =

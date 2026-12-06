@@ -1,13 +1,33 @@
+mod eyes;
 mod platform;
+mod settings_extra;
 mod state;
 mod store;
 mod ui;
+mod voice;
 
 use dioxus::prelude::*;
 use state::{AppState, Page};
 use sweeper_core::model::Settings;
 
 const CSS: &str = include_str!("../assets/style.css");
+const ICON_SVG: &str = include_str!("../../branding/icon.svg");
+
+/// Ikon rubah sebagai data URI untuk favicon (tanpa berkas tambahan).
+fn icon_href() -> String {
+    let enc: String = ICON_SVG
+        .chars()
+        .map(|c| match c {
+            '<' => "%3C".to_string(),
+            '>' => "%3E".to_string(),
+            '#' => "%23".to_string(),
+            '"' => "'".to_string(),
+            '\n' => String::new(),
+            c => c.to_string(),
+        })
+        .collect();
+    format!("data:image/svg+xml,{enc}")
+}
 
 fn main() {
     dioxus::launch(App);
@@ -35,6 +55,11 @@ fn App() -> Element {
         page: use_signal(|| Page::Chat),
         sidebar_open: use_signal(|| false),
         error: use_signal(|| None),
+        cooldowns: use_signal(Default::default),
+        tts: use_signal(Default::default),
+        speaking: use_signal(|| None),
+        subtitle: use_signal(|| None),
+        voice_note: use_signal(|| None),
     };
     use_context_provider(|| state);
 
@@ -47,6 +72,8 @@ fn App() -> Element {
             st.messages.set(l.messages);
             st.discussion.set(l.discussion);
             st.agents.set(l.agents);
+            st.cooldowns.set(l.cooldowns);
+            st.tts.set(l.tts);
             st.tz_offset.set(l.tz_offset);
             st.next_id.set(l.next_id);
             st.loaded.set(true);
@@ -64,7 +91,8 @@ fn App() -> Element {
     rsx! {
         document::Title { "Sweeper" }
         document::Meta { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" }
-        document::Meta { name: "theme-color", content: "#f2f2f7" }
+        document::Link { rel: "icon", href: icon_href() }
+        document::Meta { name: "theme-color", content: "#0a0a0a" }
         style { dangerous_inner_html: CSS }
         if *state.loaded.read() {
             ui::Shell {}

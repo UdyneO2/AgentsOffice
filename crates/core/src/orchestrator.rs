@@ -2,6 +2,7 @@
 //! ke agen berikutnya, lalu Sweeper merangkum dan laporan disusun.
 
 use crate::ai::{chat_with_fallback, AiError, Backend, HttpClient};
+use crate::failover::Failover;
 use crate::model::{Agent, Turn};
 use crate::presence::{self, Clock, Status};
 use serde_json::Value;
@@ -123,6 +124,8 @@ pub struct Run<'a, G: Gate> {
     pub max_steps: usize,
     pub clock: Clock,
     pub gate: &'a G,
+    /// Bila diisi, kuota habis/error pindah otomatis lintas provider.
+    pub failover: Option<&'a Failover<'a>>,
 }
 
 async fn ask<C: HttpClient>(
@@ -131,6 +134,10 @@ async fn ask<C: HttpClient>(
     system: &str,
     turns: &[Turn],
 ) -> Result<String, AiError> {
+    if let Some(fo) = run.failover {
+        let primary = run.models.first().map(|m| (run.backend.provider, m.clone()));
+        return fo.chat(client, primary, system, turns).await.map(|(_, text)| text);
+    }
     chat_with_fallback(client, run.backend, run.models, system, turns).await.map(|(_, text)| text)
 }
 
@@ -257,7 +264,7 @@ mod tests {
         let models = vec!["m".to_string()];
         let b = backend();
         let gate = Fixed(d);
-        let r = Run { backend: &b, models: &models, team: &team, max_steps: max, clock, gate: &gate };
+        let r = Run { backend: &b, models: &models, team: &team, max_steps: max, clock, gate: &gate, failover: None };
         let mut events = vec![];
         let res = block_on(run(client, &r, "Buat rencana peluncuran", &[], &mut |e| events.push(e)));
         (res, events)
@@ -396,7 +403,7 @@ mod tests {
         let models = vec!["m".to_string()];
         let b = backend();
         let gate = Fixed(Decision::Skip);
-        let r = Run { backend: &b, models: &models, team: &team, max_steps: 6, clock: NIGHT, gate: &gate };
+        let r = Run { backend: &b, models: &models, team: &team, max_steps: 6, clock: NIGHT, gate: &gate, failover: None };
         let mut ev = vec![];
         assert!(block_on(run(&c, &r, "Tanya", &[], &mut |e| ev.push(e))).is_ok());
         assert!(ev.iter().any(|e| matches!(e, Event::Step { agent, .. } if agent == "Writer")));

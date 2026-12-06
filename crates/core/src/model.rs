@@ -14,12 +14,30 @@ pub enum Provider {
     LocalAI,
     Jan,
     Custom,
+    Groq,
+    Cerebras,
+    Mistral,
+    SambaNova,
+    Nvidia,
+    GithubModels,
+    Cloudflare,
+    HuggingFace,
+    Pollinations,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 8] = [
+    pub const ALL: [Provider; 17] = [
         Provider::Gemini,
         Provider::OpenRouter,
+        Provider::Groq,
+        Provider::Cerebras,
+        Provider::Mistral,
+        Provider::SambaNova,
+        Provider::Nvidia,
+        Provider::GithubModels,
+        Provider::Cloudflare,
+        Provider::HuggingFace,
+        Provider::Pollinations,
         Provider::NineRouter,
         Provider::Ollama,
         Provider::LmStudio,
@@ -38,7 +56,21 @@ impl Provider {
             Provider::LocalAI => "localai",
             Provider::Jan => "jan",
             Provider::Custom => "custom",
+            Provider::Groq => "groq",
+            Provider::Cerebras => "cerebras",
+            Provider::Mistral => "mistral",
+            Provider::SambaNova => "sambanova",
+            Provider::Nvidia => "nvidia",
+            Provider::GithubModels => "github",
+            Provider::Cloudflare => "cloudflare",
+            Provider::HuggingFace => "huggingface",
+            Provider::Pollinations => "pollinations",
         }
+    }
+
+    /// Kebalikan [`Provider::id`].
+    pub fn from_id(id: &str) -> Option<Provider> {
+        Provider::ALL.into_iter().find(|p| p.id() == id)
     }
 
     pub fn label(self) -> &'static str {
@@ -51,6 +83,15 @@ impl Provider {
             Provider::LocalAI => "LocalAI",
             Provider::Jan => "Jan",
             Provider::Custom => "OpenAI-kompatibel (custom)",
+            Provider::Groq => "Groq",
+            Provider::Cerebras => "Cerebras",
+            Provider::Mistral => "Mistral",
+            Provider::SambaNova => "SambaNova",
+            Provider::Nvidia => "NVIDIA NIM",
+            Provider::GithubModels => "GitHub Models",
+            Provider::Cloudflare => "Cloudflare Workers AI",
+            Provider::HuggingFace => "Hugging Face",
+            Provider::Pollinations => "Pollinations",
         }
     }
 
@@ -64,30 +105,118 @@ impl Provider {
             Provider::LocalAI => "http://localhost:8080/v1",
             Provider::Jan => "http://localhost:1337/v1",
             Provider::Custom => "http://localhost:8000/v1",
+            Provider::Groq => "https://api.groq.com/openai/v1",
+            Provider::Cerebras => "https://api.cerebras.ai/v1",
+            Provider::Mistral => "https://api.mistral.ai/v1",
+            Provider::SambaNova => "https://api.sambanova.ai/v1",
+            Provider::Nvidia => "https://integrate.api.nvidia.com/v1",
+            Provider::GithubModels => "https://models.github.ai/inference",
+            Provider::Cloudflare => {
+                "https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1"
+            }
+            Provider::HuggingFace => "https://router.huggingface.co/v1",
+            Provider::Pollinations => "https://text.pollinations.ai/openai",
         }
     }
 
-    /// Halaman untuk membuat API key. 9router berjalan lokal, jadi tidak ada.
+    /// Halaman untuk membuat API key. Provider lokal dan tanpa key tidak punya.
     pub fn key_url(self) -> Option<&'static str> {
         match self {
             Provider::Gemini => Some("https://aistudio.google.com/apikey"),
             Provider::OpenRouter => Some("https://openrouter.ai/keys"),
-            Provider::NineRouter => None,
-            Provider::Ollama => None,
-            Provider::LmStudio => None,
-            Provider::LocalAI => None,
-            Provider::Jan => None,
-            Provider::Custom => None,
+            Provider::Groq => Some("https://console.groq.com/keys"),
+            Provider::Cerebras => Some("https://cloud.cerebras.ai/platform"),
+            Provider::Mistral => Some("https://console.mistral.ai/api-keys"),
+            Provider::SambaNova => Some("https://cloud.sambanova.ai/apis"),
+            Provider::Nvidia => Some("https://build.nvidia.com/settings/api-keys"),
+            Provider::GithubModels => Some("https://github.com/settings/personal-access-tokens"),
+            Provider::Cloudflare => Some("https://dash.cloudflare.com/profile/api-tokens"),
+            Provider::HuggingFace => Some("https://huggingface.co/settings/tokens"),
+            _ => None,
         }
     }
 
+    /// Provider yang berjalan di perangkat/jaringan lokal (ujung rantai failover).
+    pub fn is_local(self) -> bool {
+        matches!(
+            self,
+            Provider::NineRouter
+                | Provider::Ollama
+                | Provider::LmStudio
+                | Provider::LocalAI
+                | Provider::Jan
+                | Provider::Custom
+        )
+    }
+
     pub fn needs_key(self) -> bool {
-        self != Provider::NineRouter
-            && self != Provider::Ollama
-            && self != Provider::LmStudio
-            && self != Provider::LocalAI
-            && self != Provider::Jan
-            && self != Provider::Custom
+        !self.is_local() && self != Provider::Pollinations
+    }
+
+    /// Provider yang butuh base URL diisi pengguna (mengandung `{ACCOUNT_ID}`).
+    pub fn needs_account_id(self) -> bool {
+        self == Provider::Cloudflare
+    }
+
+    /// Perkiraan: provider ini bisa dipanggil langsung dari browser (CORS).
+    /// Di APK semua provider bisa. Hanya petunjuk untuk UI.
+    pub fn web_friendly(self) -> bool {
+        !matches!(
+            self,
+            Provider::Nvidia
+                | Provider::GithubModels
+                | Provider::Cloudflare
+                | Provider::NineRouter
+                | Provider::Ollama
+                | Provider::LmStudio
+                | Provider::LocalAI
+                | Provider::Jan
+                | Provider::Custom
+        )
+    }
+
+    /// Model bawaan yang dicoba bila pengguna belum mengambil daftar model.
+    /// Nama model berubah-ubah; daftar ini hanya tebakan awal, ambil daftar asli di Pengaturan.
+    pub fn starter_models(self) -> &'static [&'static str] {
+        match self {
+            Provider::Gemini => &["gemini-2.0-flash", "gemini-2.0-flash-lite"],
+            Provider::OpenRouter => &["meta-llama/llama-3.3-70b-instruct:free"],
+            Provider::Groq => &["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
+            Provider::Cerebras => &["gpt-oss-120b", "llama3.1-8b"],
+            Provider::Mistral => &["mistral-small-latest", "open-mistral-nemo"],
+            Provider::SambaNova => &["Meta-Llama-3.3-70B-Instruct", "Meta-Llama-3.1-8B-Instruct"],
+            Provider::Nvidia => &["meta/llama-3.3-70b-instruct", "meta/llama-3.1-8b-instruct"],
+            Provider::GithubModels => &["openai/gpt-4o-mini", "meta/Llama-3.3-70B-Instruct"],
+            Provider::Cloudflare => {
+                &["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct"]
+            }
+            Provider::HuggingFace => &["meta-llama/Llama-3.3-70B-Instruct", "Qwen/Qwen2.5-72B-Instruct"],
+            Provider::Pollinations => &["openai"],
+            _ => &[],
+        }
+    }
+
+    /// Urutan bawaan rantai failover: cloud gratis dulu, lokal di ujung.
+    pub fn default_chain() -> Vec<Provider> {
+        vec![
+            Provider::Groq,
+            Provider::Cerebras,
+            Provider::Gemini,
+            Provider::Mistral,
+            Provider::SambaNova,
+            Provider::OpenRouter,
+            Provider::Nvidia,
+            Provider::GithubModels,
+            Provider::HuggingFace,
+            Provider::Cloudflare,
+            Provider::Pollinations,
+            Provider::Ollama,
+            Provider::LmStudio,
+            Provider::LocalAI,
+            Provider::Jan,
+            Provider::NineRouter,
+            Provider::Custom,
+        ]
     }
 }
 
@@ -111,6 +240,10 @@ pub struct Settings {
     pub fallback: bool,
     /// Batas langkah agen per pertanyaan (1..=8).
     pub max_steps: u8,
+    /// Pindah otomatis ke provider/model lain saat kuota habis atau error.
+    pub auto_switch: bool,
+    /// Urutan provider untuk failover; yang belum tercantum ditambahkan di belakang.
+    pub chain: Vec<Provider>,
     configs: BTreeMap<String, ProviderConfig>,
 }
 
@@ -121,6 +254,8 @@ impl Default for Settings {
             free_only: true,
             fallback: true,
             max_steps: 6,
+            auto_switch: true,
+            chain: Provider::default_chain(),
             configs: BTreeMap::new(),
         }
     }
@@ -153,6 +288,26 @@ impl Settings {
             Some(c) if !c.base_url.trim().is_empty() => c.base_url.trim().to_string(),
             _ => p.default_base().to_string(),
         }
+    }
+
+    /// Urutan failover lengkap: pilihan pengguna dulu, sisanya menurut urutan bawaan, tanpa duplikat.
+    pub fn chain_order(&self) -> Vec<Provider> {
+        let mut out: Vec<Provider> = vec![];
+        for p in self.chain.iter().copied().chain(Provider::default_chain()) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// Provider ini siap dipanggil: key terisi (bila perlu) dan base URL lengkap.
+    pub fn is_ready(&self, p: Provider) -> bool {
+        if p.needs_key() && self.api_key(p).trim().is_empty() {
+            return false;
+        }
+        let base = self.base_url(p);
+        !(p.needs_account_id() && base.contains("{ACCOUNT_ID}"))
     }
 
     pub fn steps(&self) -> usize {

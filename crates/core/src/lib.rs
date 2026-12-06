@@ -2,11 +2,13 @@
 
 pub mod ai;
 pub mod discussion;
+pub mod failover;
 pub mod markdown;
 pub mod model;
 pub mod orchestrator;
 pub mod presence;
 pub mod tool_loop;
+pub mod tts;
 pub mod tools;
 pub mod update;
 

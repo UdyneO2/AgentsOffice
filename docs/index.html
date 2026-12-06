@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/png" href="favicon.png">
   <title>Panduan Sweeper</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -40,13 +41,17 @@
     </section>
 
     <section class="card">
-      <h2>Model gratis dan limit</h2>
+      <h2>Model gratis dan auto-switch</h2>
       <p>Model gratis punya batas permintaan. Satu pertanyaan memakai <em>langkah agen + 2</em> panggilan AI
         (rencana, tiap agen, ringkasan). Atur <strong>Maksimal langkah agen</strong> di Pengaturan (1 sampai 8, bawaan 6).</p>
-      <p>Jika model utama kena limit, Sweeper otomatis mencoba sampai 3 model lain dari daftar yang sudah kamu ambil
-        .</p>
-      <p>Sweeper harus membalas dengan JSON untuk membuat rencana. Model yang sangat kecil kadang tidak patuh;
-        jika itu terjadi, Sweeper menjawab sendiri tanpa tim. Pilih model yang lebih besar bila sering begitu.</p>
+      <p>Isi key untuk beberapa provider. Saat satu model kehabisan kuota atau error, Sweeper pindah ke model berikutnya di
+        <strong>Auto-switch provider</strong> dan menulis perpindahannya di chat. Model yang gagal istirahat dulu:
+        1 menit untuk limit per menit, sampai tengah malam UTC untuk kuota harian, 1 jam untuk key yang ditolak.
+        Tombol Reset cooldown membuka semuanya lagi.</p>
+      <p>Pollinations tidak butuh key. Cloudflare butuh Account ID di Base URL. Provider lokal (Ollama, LM Studio, dan lainnya)
+        berada di ujung rantai.</p>
+      <p>Sweeper membalas dengan JSON untuk membuat rencana. Model yang kecil sering melanggar format itu. Saat itu terjadi,
+        Sweeper menjawab sendiri tanpa tim. Pilih model yang lebih besar bila ini sering muncul.</p>
     </section>
 
     <section class="card">
@@ -64,6 +69,17 @@
       <p>Jika Sweeper memilih agen yang sedang tidur, makan, atau ngopi, kamu ditanya: <strong>Bangunkan</strong>
         (agen lembur selama 1 jam) atau <strong>Lewati</strong> (rantai lanjut tanpa dia, dan laporan mencatatnya).
         Tombol Bangunkan juga ada di tab Tim. Jam ngopi dan makan siang tetap.</p>
+    </section>
+
+    <section class="card">
+      <h2>Suara dan Mode Mata</h2>
+      <p>Di Pengaturan > Suara (TTS) kamu memilih suara perangkat (offline) atau suara kloning (online) untuk tiap agen.
+        Centang <strong>Bacakan jawaban agen otomatis</strong> untuk mendengar tiap jawaban.</p>
+      <p>Untuk melatih suara, buka Kloning, tempel API key Fish Audio, lalu pilih 1 sampai 20 berkas audio bersih.
+        Pakai suara milikmu atau suara yang pemiliknya mengizinkan. Hasil kloning butuh internet.</p>
+      <p>Mode Mata ada di sidebar. Layar menjadi hitam dengan dua mata yang bereaksi saat Sweeper berpikir, berbicara,
+        tidur, atau ngopi. Ketuk layar untuk mengetik, ketuk tombol di pojok untuk keluar.
+        Tampilannya lokal dan jalan tanpa internet; jawaban AI tetap butuh provider.</p>
     </section>
 
     <section class="card">

@@ -2,7 +2,9 @@
 
 use dioxus::document::eval;
 use serde::Deserialize;
+use sweeper_core::failover::Cooldowns;
 use sweeper_core::model::{default_team, Agent, Chat, Message, Settings};
+use sweeper_core::tts::TtsConfig;
 
 #[derive(Default)]
 pub struct Loaded {
@@ -11,6 +13,8 @@ pub struct Loaded {
     pub messages: Vec<Message>,
     pub discussion: Vec<Message>,
     pub agents: Vec<Agent>,
+    pub cooldowns: Cooldowns,
+    pub tts: TtsConfig,
     /// Selisih zona waktu lokal dari UTC (menit).
     pub tz_offset: i32,
     pub next_id: u64,
@@ -23,6 +27,8 @@ struct Raw {
     messages: Option<String>,
     discussion: Option<String>,
     agents: Option<String>,
+    cooldowns: Option<String>,
+    tts: Option<String>,
     tz: Option<i32>,
 }
 
@@ -34,6 +40,8 @@ try {
   out.messages = localStorage.getItem('sweeper.messages');
   out.discussion = localStorage.getItem('sweeper.discussion');
   out.agents = localStorage.getItem('sweeper.agents');
+  out.cooldowns = localStorage.getItem('sweeper.cooldowns');
+  out.tts = localStorage.getItem('sweeper.tts');
 } catch (e) {}
 out.tz = -new Date().getTimezoneOffset();
 dioxus.send(out);
@@ -65,6 +73,11 @@ pub async fn load() -> Loaded {
     if !agents.iter().any(|a| a.is_leader) {
         agents = default_team();
     }
+    let cooldowns: Cooldowns = raw
+        .cooldowns
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let tts: TtsConfig = raw.tts.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let max_id = chats
         .iter()
         .map(|c| c.id)
@@ -78,6 +91,8 @@ pub async fn load() -> Loaded {
         messages,
         discussion,
         agents,
+        cooldowns,
+        tts,
         tz_offset: raw.tz.unwrap_or(420),
         next_id: max_id + 1,
     }
@@ -107,4 +122,12 @@ pub fn save_discussion(m: &[Message]) {
 
 pub fn save_agents(a: &[Agent]) {
     set("agents", &serde_json::to_string(a).unwrap_or_default());
+}
+
+pub fn save_cooldowns(c: &Cooldowns) {
+    set("cooldowns", &serde_json::to_string(c).unwrap_or_default());
+}
+
+pub fn save_tts(t: &TtsConfig) {
+    set("tts", &serde_json::to_string(t).unwrap_or_default());
 }

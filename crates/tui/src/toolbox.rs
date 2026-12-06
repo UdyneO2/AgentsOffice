@@ -398,6 +398,7 @@ mod tests {
             system: "SYS",
             toolbox: &toolbox,
             approver,
+            failover: None,
         };
         let mut events = vec![];
         let result = rt().block_on(session.run_with(&[], "kerjakan", &mut |e| events.push(e)));
@@ -571,6 +572,7 @@ mod tests {
             system: "SYS",
             toolbox: &toolbox,
             approver: &approver,
+            failover: None,
         };
         let runtime = rt();
         let (_, history) = runtime

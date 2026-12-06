@@ -256,7 +256,7 @@ impl App {
                 .to_string(),
         });
         app.note_problem();
-        if app.config.model.trim().is_empty() {
+        if app.config.model.trim().is_empty() && !app.config.offline {
             app.fetch_models();
         }
         app
@@ -455,6 +455,29 @@ impl App {
             self.status = "sedang mengambil model…".into();
             return;
         }
+        // Mode offline/air-gapped: jangan panggil jaringan; pakai cache bila ada.
+        if self.config.offline {
+            if let Some(cached) = self.config.models_cache.get(provider.id()).cloned() {
+                if !cached.is_empty() {
+                    if provider == self.config.provider {
+                        if self.config.model.trim().is_empty() {
+                            self.config.model = cached[0].clone();
+                        }
+                        self.config.models = cached.clone();
+                        let _ = self.config.save_to(&self.config_file);
+                        self.record.model = self.config.model.clone();
+                        self.status = format!("{} model (offline cache)", cached.len());
+                    }
+                    return;
+                }
+            }
+            self.status = "offline: tidak ada cache model".into();
+            self.push(
+                "sweeper",
+                "Mode offline aktif dan tidak ada cache model. Jalankan /setup saat online atau pakai provider lokal.",
+            );
+            return;
+        }
         // Jika cache sudah ada, pakai langsung tanpa jaringan (deferred).
         if let Some(cached) = self.config.models_cache.get(provider.id()).cloned() {
             if !cached.is_empty() {
@@ -505,6 +528,29 @@ impl App {
 
     pub fn fetch_models(&mut self) {
         self.fetch_models_for(self.config.provider);
+    }
+
+    /// Mengaktifkan/menonaktifkan mode offline/air-gapped dan menyimpannya.
+    pub fn toggle_offline(&mut self) {
+        self.config.offline = !self.config.offline;
+        match self.config.save_to(&self.config_file) {
+            Ok(_) => {
+                if self.config.offline {
+                    self.status = "mode offline aktif".into();
+                    self.push(
+                        "sweeper",
+                        "Mode offline/air-gapped aktif: tidak ada panggilan jaringan; gunakan cache model & prompt.",
+                    );
+                } else {
+                    self.status = "mode online aktif".into();
+                    self.push("sweeper", "Mode online aktif.");
+                }
+            }
+            Err(e) => {
+                self.config.offline = !self.config.offline;
+                self.status = format!("gagal menyimpan: {e}");
+            }
+        }
     }
 
     /// Mengaktifkan agen tertentu (mis. mode Udyne) dan folder data khususnya.
@@ -563,6 +609,9 @@ impl App {
         self.input.clear();
         self.input_cursor = 0;
         self.push("kamu", line.clone());
+        // Cache prompt terakhir untuk mode offline/air-gapped.
+        self.config.prompt_cache = line.clone();
+        let _ = self.config.save_to(&self.config_file);
         self.scroll = u16::MAX;
         self.busy = true;
         self.status = "menunggu model…".into();
@@ -608,6 +657,7 @@ impl App {
                 "/help — bantuan\n\
                  /agent [id] — tampilkan atau ganti agen aktif sesi ini\n\
                  /model [nama] — panel setelan model (atau ganti model sesi ini)\n\
+                 /offline — aktif/nonaktif mode air-gapped (cache model & prompt)\n\
                  /models — ambil daftar model; 9router gagal akan dicoba OpenRouter\n\
                  /api [key] — panel setelan API key (atau simpan key langsung)\n\
                  /setup — panel provider, model, base URL, API key\n\
@@ -667,6 +717,7 @@ impl App {
                 self.record = record;
                 self.status = "percakapan dikosongkan".into();
             }
+            "/offline" => self.toggle_offline(),
             "/models" => self.fetch_models(),
             "/auto" => self.auto_recommend(),
             "/quit" => self.quit = true,
@@ -1089,6 +1140,7 @@ fn run_request(
         system,
         toolbox: &toolbox,
         approver: &approver,
+        failover: None,
     };
     let mut emit = |event: ToolEvent| {
         let _ = ui.send(UiMsg::Event(event));

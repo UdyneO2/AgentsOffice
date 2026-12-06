@@ -36,3 +36,14 @@
 - [x] App: avatar beranimasi, jadwal per agen, prompt Bangunkan/Lewati, laporan markdown + salin/unduh
 - [x] docs/: panduan + viewer, disalin ke Pages di /docs/
 - [ ] Uji di HP: agen tidur memicu prompt, unduh .md berjalan di WebView
+
+# Checklist Phase 6 (v0.4.0)
+
+- [x] Core: 9 provider baru (Groq, Cerebras, Mistral, SambaNova, NVIDIA NIM, GitHub Models, Cloudflare, Hugging Face, Pollinations)
+- [x] Core: rantai failover lintas provider + cooldown (429 per menit/harian, 401/402/404/5xx/jaringan), tersambung ke Chat, Diskusi, dan tool loop
+- [x] Core: TTS (suara perangkat + kloning Fish Audio, suara per agen, pembersih teks)
+- [x] App: tema gelap ala opencode, kartu Auto-switch (urutan rantai, reset cooldown), kartu Suara, Mode Mata layar penuh
+- [ ] Uji di HP: semua provider punya key, matikan satu key lalu cek pindah otomatis
+- [ ] Uji di HP: suara perangkat bahasa Indonesia, latih suara dari berkas audio (file chooser di WebView)
+- [ ] Uji di HP: Mode Mata layar penuh, tetap menyala, ketuk untuk mengetik
+- [ ] Verifikasi workflow Web (wasm) dan APK hijau setelah perubahan ini

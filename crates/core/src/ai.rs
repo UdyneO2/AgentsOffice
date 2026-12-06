@@ -45,6 +45,8 @@ pub enum AiError {
     NoModel,
     /// Semua agen yang dipilih sedang tidak tersedia.
     Unavailable,
+    /// Seluruh rantai provider/model gagal atau kuotanya habis; berisi ringkasan.
+    Exhausted(String),
 }
 
 impl fmt::Display for AiError {
@@ -53,12 +55,13 @@ impl fmt::Display for AiError {
             AiError::Http { message, .. } => write!(f, "{message}"),
             AiError::Network(m) => write!(
                 f,
-                "Gagal terhubung ke server. Periksa internet; di versi web server juga harus mengizinkan CORS. ({m})"
+                "Tidak bisa terhubung ke server. Periksa internetmu. Di versi web, server juga harus mengizinkan CORS. ({m})"
             ),
             AiError::Parse(m) => write!(f, "Respons tidak terbaca: {m}"),
             AiError::Empty(model) => write!(f, "Model {model} memberi jawaban kosong"),
             AiError::NoModel => write!(f, "Belum ada model dipilih"),
             AiError::Unavailable => write!(f, "Semua agen yang dipilih sedang tidak tersedia"),
+            AiError::Exhausted(m) => write!(f, "Semua provider gagal atau kehabisan kuota. {m}"),
         }
     }
 }
@@ -385,13 +388,20 @@ pub fn build_models_request(b: &Backend<'_>) -> HttpRequest {
         if !b.api_key.trim().is_empty() {
             headers.push(("Authorization".to_string(), format!("Bearer {}", b.api_key.trim())));
         }
-        HttpRequest { method: Method::Get, url: format!("{base}/models"), headers, body: None }
+        let url = match b.provider {
+            Provider::GithubModels => "https://models.github.ai/catalog/models".to_string(),
+            _ => format!("{base}/models"),
+        };
+        HttpRequest { method: Method::Get, url, headers, body: None }
     }
 }
 
 pub fn parse_models(provider: Provider, body: &str, free_only: bool) -> Result<Vec<String>, AiError> {
     let v: Value = serde_json::from_str(body).map_err(|e| AiError::Parse(e.to_string()))?;
-    let mut ids: Vec<String> = if provider == Provider::Gemini {
+    let mut ids: Vec<String> = if let Some(list) = v.as_array() {
+        // Katalog GitHub Models: array di tingkat atas.
+        list.iter().filter_map(|m| m.get("id").and_then(Value::as_str)).map(str::to_string).collect()
+    } else if provider == Provider::Gemini {
         v.get("models")
             .and_then(Value::as_array)
             .map(|models| {

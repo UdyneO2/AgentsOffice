@@ -22,6 +22,12 @@ pub struct Config {
     /// bisa ditunda (deferred) dan tidak perlu diulang tiap ganti provider.
     #[serde(default)]
     pub models_cache: std::collections::BTreeMap<String, Vec<String>>,
+    /// Mode offline/air-gapped: tidak melakukan panggilan jaringan; pakai cache.
+    #[serde(default)]
+    pub offline: bool,
+    /// Cache prompt terakhir (untuk mode offline/air-gapped).
+    #[serde(default)]
+    pub prompt_cache: String,
     /// Folder proyek; kosong berarti folder kerja saat ini.
     pub root: String,
 }
@@ -35,6 +41,8 @@ impl Default for Config {
             base_url: String::new(),
             models: vec![],
             models_cache: std::collections::BTreeMap::new(),
+            offline: false,
+            prompt_cache: String::new(),
             root: String::new(),
         }
     }
@@ -57,6 +65,15 @@ pub fn key_env(provider: Provider) -> &'static str {
         Provider::LocalAI => "SWEEPER_LOCALAI_KEY",
         Provider::Jan => "SWEEPER_JAN_KEY",
         Provider::Custom => "SWEEPER_CUSTOM_KEY",
+        Provider::Groq => "SWEEPER_GROQ_KEY",
+        Provider::Cerebras => "SWEEPER_CEREBRAS_KEY",
+        Provider::Mistral => "SWEEPER_MISTRAL_KEY",
+        Provider::SambaNova => "SWEEPER_SAMBANOVA_KEY",
+        Provider::Nvidia => "SWEEPER_NVIDIA_KEY",
+        Provider::GithubModels => "SWEEPER_GITHUB_KEY",
+        Provider::Cloudflare => "SWEEPER_CLOUDFLARE_KEY",
+        Provider::HuggingFace => "SWEEPER_HUGGINGFACE_KEY",
+        Provider::Pollinations => "SWEEPER_POLLINATIONS_KEY",
     }
 }
 

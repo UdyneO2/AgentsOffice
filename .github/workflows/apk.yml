@@ -109,6 +109,22 @@ jobs:
       - name: Set versionCode lalu bangun ulang
         if: steps.ver.outputs.exists == 'false'
         run: |
+          # Ikon rubah: salin resource mipmap ke proyek Android yang dibuat dx.
+          RES="$GRADLE_DIR/app/src/main/res"
+          mkdir -p "$RES"
+          # Hapus ikon bawaan dx agar tidak bentrok nama resource (webp/png/xml ganda).
+          rm -f "$RES"/mipmap-*/ic_launcher* "$RES"/drawable*/ic_launcher* 2>/dev/null || true
+          cp -r branding/android-res/. "$RES"/
+          MANIFEST="$GRADLE_DIR/app/src/main/AndroidManifest.xml"
+          for attr in 'android:icon="@mipmap/ic_launcher"' 'android:roundIcon="@mipmap/ic_launcher_round"'; do
+            key="${attr%%=*}"
+            if grep -q "$key=" "$MANIFEST"; then
+              sed -i "s|$key=\"[^\"]*\"|$attr|" "$MANIFEST"
+            else
+              sed -i "0,/<application/s|<application|<application $attr|" "$MANIFEST"
+            fi
+          done
+          grep -n "icon" "$MANIFEST" || { echo "::error::manifest tanpa ikon"; exit 1; }
           cd "$GRADLE_DIR"
           sed -i "s/versionCode = [0-9]*/versionCode = ${{ steps.ver.outputs.code }}/" app/build.gradle.kts
           chmod +x gradlew

@@ -6,12 +6,64 @@ use dioxus::prelude::*;
 use sweeper_core::ai::{list_models, Backend};
 use sweeper_core::http::ReqwestClient;
 use sweeper_core::markdown::render_html;
+use sweeper_core::failover::pick_primary;
 use sweeper_core::model::{Agent, Message, Provider, Role};
 use sweeper_core::orchestrator::Decision;
 use sweeper_core::presence::{format_hm, parse_hm, Status};
 use sweeper_core::update::{check, UpdateStatus};
 
 const SCROLL_JS: &str = "var e=document.getElementById('msgs'); if(e){e.scrollTop=e.scrollHeight;}";
+
+/// Satu dari enam warna sintaks per nama agen; Sweeper selalu biru.
+fn hue(name: &str) -> usize {
+    if name.eq_ignore_ascii_case("sweeper") {
+        return 0;
+    }
+    name.bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)) % 6
+}
+
+#[component]
+fn StatusBar() -> Element {
+    let st = use_context::<AppState>();
+    let s = st.settings.read().clone();
+    let mode = match *st.page.read() {
+        Page::Chat => "chat",
+        Page::Discussion => "diskusi",
+        Page::Team => "tim",
+        Page::Reports => "laporan",
+        Page::Settings => "config",
+        Page::Eyes => "mata",
+    };
+    let route = match pick_primary(&s, (s.provider, s.model(s.provider).to_string())) {
+        Some((p, m)) => format!("{}/{}", p.id(), m),
+        None => "belum ada model".to_string(),
+    };
+    let _ = st.tick.read();
+    let cooling = st.cooldowns.read().active(platform::now_ms());
+    let busy = *st.busy.read();
+    let who = st.working.read().clone().unwrap_or_else(|| "Sweeper".into());
+    rsx! {
+        footer { class: "statusbar",
+            span { class: "sb mode", "{mode}" }
+            span { class: "sb route", title: "{route}", "{route}" }
+            if s.auto_switch {
+                span { class: "sb on", "auto-switch" }
+            } else {
+                span { class: "sb", "single" }
+            }
+            if cooling > 0 {
+                span { class: "sb warn", "{cooling} cooldown" }
+            }
+            span { class: "sb grow" }
+            if busy {
+                span { class: "sb live", "{who} bekerja" }
+            } else {
+                span { class: "sb", "siap" }
+            }
+            span { class: "sb dim ver", "v{VERSION}" }
+        }
+    }
+}
 
 #[component]
 pub fn Shell() -> Element {
@@ -23,7 +75,11 @@ pub fn Shell() -> Element {
         Page::Team => "Tim",
         Page::Reports => "Laporan",
         Page::Settings => "Pengaturan",
+        Page::Eyes => "Mata",
     };
+    if page == Page::Eyes {
+        return rsx! { crate::eyes::EyesView {} };
+    }
     rsx! {
         div { class: "app",
             Sidebar {}
@@ -46,7 +102,9 @@ pub fn Shell() -> Element {
                     Page::Team => rsx! { TeamView {} },
                     Page::Reports => rsx! { ReportsView {} },
                     Page::Settings => rsx! { SettingsView {} },
+                    Page::Eyes => rsx! {},
                 }
+                StatusBar {}
             }
         }
     }
@@ -76,14 +134,15 @@ fn Sidebar() -> Element {
     chats.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     rsx! {
         aside { class: if open { "sidebar open" } else { "sidebar" },
-            div { class: "brand", "🦊 Sweeper" }
+            div { class: "brand", span { class: "brand-prompt", "❯" } " sweeper" }
             button { class: "btn primary wide", onclick: move |_| st.new_chat(), "+ Chat baru" }
             nav {
-                NavItem { icon: "💬", label: "Chat", target: Page::Chat }
-                NavItem { icon: "🗣️", label: "Diskusi", target: Page::Discussion }
-                NavItem { icon: "👥", label: "Tim", target: Page::Team }
-                NavItem { icon: "📄", label: "Laporan", target: Page::Reports }
-                NavItem { icon: "⚙️", label: "Pengaturan", target: Page::Settings }
+                NavItem { icon: "❯", label: "Chat", target: Page::Chat }
+                NavItem { icon: "≡", label: "Diskusi", target: Page::Discussion }
+                NavItem { icon: "◉", label: "Tim", target: Page::Team }
+                NavItem { icon: "▤", label: "Laporan", target: Page::Reports }
+                NavItem { icon: "◎", label: "Mode Mata", target: Page::Eyes }
+                NavItem { icon: "⚙", label: "Pengaturan", target: Page::Settings }
             }
             div { class: "section-title", "Riwayat" }
             div { class: "history",
@@ -126,39 +185,46 @@ fn Bubble(msg: Message) -> Element {
     let mut st = use_context::<AppState>();
     match msg.role {
         Role::Plan => rsx! {
-            div { class: "row",
-                div { class: "bubble plan",
-                    div { class: "who", "📋 Rencana kerja Sweeper" }
-                    div { class: "text", "{msg.text}" }
-                }
+            div { class: "block plan",
+                div { class: "block-head", "plan" }
+                div { class: "text", "{msg.text}" }
             }
         },
+        Role::Handoff if msg.agent == "Failover" => rsx! {
+            div { class: "comment failover", "// {msg.text}" }
+        },
         Role::Handoff => rsx! {
-            div { class: "handoff", "↪ {msg.text}" }
+            div { class: "comment", "// {msg.text}" }
         },
         Role::Report => {
             let id = msg.id;
             rsx! {
-                div { class: "handoff",
+                div { class: "comment",
                     button {
                         class: "link",
                         onclick: move |_| {
                             st.selected_report.set(Some(id));
                             st.goto(Page::Reports);
                         },
-                        "📄 Laporan: {msg.agent}"
+                        "▤ laporan: {msg.agent}"
                     }
                 }
             }
         }
         _ => {
             let mine = msg.role == Role::User;
-            rsx! {
-                div { class: if mine { "row right" } else { "row" },
-                    div { class: if mine { "bubble me" } else { "bubble" },
-                        if !mine {
-                            div { class: "who", "{msg.agent}" }
-                        }
+            if mine {
+                rsx! {
+                    div { class: "line me",
+                        span { class: "prompt", "❯" }
+                        div { class: "text", "{msg.text}" }
+                    }
+                }
+            } else {
+                let h = hue(&msg.agent);
+                rsx! {
+                    div { class: "line h{h}",
+                        div { class: "gutter", "{msg.agent}" }
                         div { class: "text", "{msg.text}" }
                     }
                 }
@@ -216,9 +282,9 @@ fn ChatView() -> Element {
             div { class: "msgs", id: "msgs",
                 if empty && !busy {
                     div { class: "hero",
-                        div { class: "hero-ic", "🦊" }
-                        h2 { "Halo, ini kantor Sweeper" }
-                        p { class: "muted", "Tanyakan apa saja. Sweeper menjawab langsung atau membagi tugas ke tim." }
+                        div { class: "hero-ic", "❯ sweeper" }
+                        p { class: "muted", "Tulis tugas atau pertanyaan. Sweeper menjawab langsung atau membagi kerja ke tim." }
+                        p { class: "muted small", "Mode Diskusi: sebut agen dengan @nama." }
                         if let Some(why) = unready {
                             p { class: "muted small", "{why}" }
                             button { class: "btn", onclick: move |_| st.goto(Page::Settings), "Buka Pengaturan" }
@@ -229,11 +295,9 @@ fn ChatView() -> Element {
                     Bubble { key: "{m.id}", msg: m }
                 }
                 if busy {
-                    div { class: "row",
-                        div { class: "bubble thinking",
-                            div { class: "who", "💭 {working} sedang berpikir" }
-                            div { class: "dots", span {} span {} span {} }
-                        }
+                    div { class: "line thinking h{hue(&working)}",
+                        div { class: "gutter", "{working}" }
+                        div { class: "text", span { class: "spin" } " berpikir…" }
                     }
                 }
             }
@@ -253,9 +317,10 @@ fn ChatView() -> Element {
                 }
             }
             div { class: "composer",
+                span { class: "prompt", "❯" }
                 textarea {
                     rows: "1",
-                    placeholder: "Tanya sesuatu…",
+                    placeholder: "Tulis tugas…",
                     value: "{input}",
                     oninput: move |e| input.set(e.value()),
                     onkeydown: move |e| {
@@ -316,7 +381,7 @@ fn DiscussionView() -> Element {
             div { class: "msgs", id: "msgs",
                 div { class: "card",
                     p { class: "muted small",
-                        "Semua agen menjawab bergantian, masing-masing dengan provider dan modelnya. Sebut @nama untuk ronde kedua."
+                        "Semua agen menjawab bergantian dengan provider dan modelnya sendiri. Sebut @nama untuk ronde kedua."
                     }
                     div { class: "chips",
                         for a in team.iter() {
@@ -395,6 +460,7 @@ fn DiscussionView() -> Element {
                 }
             }
             div { class: "composer",
+                span { class: "prompt", "❯" }
                 textarea {
                     rows: "1",
                     placeholder: "Tulis untuk ruang diskusi… (sebut @nama)",
@@ -432,8 +498,9 @@ fn Avatar(name: String, status: Status, thinking: bool) -> Element {
             Status::Sleeping => ("avatar sleep", "💤"),
         }
     };
+    let h = hue(&name);
     rsx! {
-        div { class: "{class}",
+        div { class: "{class} h{h}",
             "{initial}"
             if !badge.is_empty() {
                 span { class: "badge", "{badge}" }
@@ -538,17 +605,7 @@ fn TeamView() -> Element {
                                     onchange: {
                                         let id = id.clone();
                                         move |e| {
-                                            let p = match e.value().as_str() {
-                                                "gemini" => Some(Provider::Gemini),
-                                                "openrouter" => Some(Provider::OpenRouter),
-                                                "ninerouter" => Some(Provider::NineRouter),
-                                                "ollama" => Some(Provider::Ollama),
-                                                "lmstudio" => Some(Provider::LmStudio),
-                                                "localai" => Some(Provider::LocalAI),
-                                                "jan" => Some(Provider::Jan),
-                                                "custom" => Some(Provider::Custom),
-                                                _ => None,
-                                            };
+                                            let p = Provider::from_id(e.value().as_str());
                                             st.agents.with_mut(|l| if let Some(x) = l.iter_mut().find(|x| x.id == id) { x.provider = p });
                                             st.save_agents();
                                         }
@@ -804,7 +861,7 @@ fn SettingsView() -> Element {
         div { class: "page",
             if IS_WEB {
                 div { class: "banner warn",
-                    "Versi web menyimpan API key di browser ini (localStorage). Jangan pakai di komputer umum, dan hapus key setelah selesai."
+                    "Versi web menyimpan API key di localStorage browser ini. Hapus key setelah selesai bila komputernya dipakai orang lain."
                 }
             }
 
@@ -852,8 +909,22 @@ fn SettingsView() -> Element {
                 }
                 if prov == Provider::NineRouter && IS_WEB {
                     p { class: "muted small",
-                        "9router berjalan di localhost (http); browser memblokirnya dari halaman https. Pakai aplikasi APK untuk 9router."
+                        "9router berjalan di localhost (http), dan browser memblokirnya dari halaman https. Pakai APK untuk 9router."
                     }
+                }
+
+                if prov.needs_account_id() {
+                    p { class: "muted small",
+                        "Ganti {{ACCOUNT_ID}} di Base URL dengan Account ID Cloudflare milikmu. Kamu menemukannya di dashboard Cloudflare, menu Workers AI."
+                    }
+                }
+                if IS_WEB && !prov.web_friendly() && prov != Provider::NineRouter {
+                    p { class: "muted small",
+                        "Browser biasanya memblokir panggilan langsung ke provider ini (CORS). Pakai APK, atau biarkan auto-switch memilih provider lain."
+                    }
+                }
+                if prov == Provider::Pollinations {
+                    p { class: "muted small", "Tanpa API key. Layanan publik ini mengubah kuota dan model tanpa pemberitahuan, jadi taruh di ujung rantai." }
                 }
 
                 if prov == Provider::OpenRouter {
@@ -915,6 +986,9 @@ fn SettingsView() -> Element {
                     }
                 }
             }
+
+            crate::settings_extra::FailoverCard {}
+            crate::settings_extra::VoiceCard {}
 
             div { class: "section-title", "Tim" }
             div { class: "card",

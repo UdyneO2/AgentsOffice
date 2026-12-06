@@ -3,6 +3,7 @@
 //! sedang tidur ditanya dulu (bangunkan atau lewati).
 
 use crate::ai::{chat_with_fallback, model_candidates, AiError, Backend, HttpClient};
+use crate::failover::Failover;
 use crate::model::{Agent, Settings, Turn, TurnRole};
 use crate::orchestrator::{Decision, Gate};
 use crate::presence::{self, Clock, Status};
@@ -57,6 +58,8 @@ pub struct Room<'a, G: Gate> {
     pub team: &'a [Agent],
     pub clock: Clock,
     pub gate: &'a G,
+    /// Bila diisi, kuota habis/error pindah otomatis lintas provider.
+    pub failover: Option<&'a Failover<'a>>,
 }
 
 /// Menjalankan satu pertanyaan dalam mode diskusi. Setiap kejadian dikirim lewat `emit`.
@@ -119,20 +122,23 @@ pub async fn run<C: HttpClient, G: Gate>(
             }
 
             let (provider, model) = agent.resolved(settings);
-            if provider.needs_key() && settings.api_key(provider).trim().is_empty() {
-                emit(Event::Skipped {
-                    agent: agent.name.clone(),
-                    reason: format!("API key {} belum diisi", provider.label()),
-                });
+            let own_ready = settings.is_ready(provider) && !model.trim().is_empty();
+            let picked = if own_ready {
+                Some((provider, model.clone()))
+            } else if room.failover.is_some() {
+                crate::failover::pick_primary(settings, (provider, model.clone()))
+            } else {
+                None
+            };
+            let Some((provider, model)) = picked else {
+                let reason = if provider.needs_key() && settings.api_key(provider).trim().is_empty() {
+                    format!("API key {} belum diisi", provider.label())
+                } else {
+                    "model belum dipilih".to_string()
+                };
+                emit(Event::Skipped { agent: agent.name.clone(), reason });
                 continue;
-            }
-            if model.trim().is_empty() {
-                emit(Event::Skipped {
-                    agent: agent.name.clone(),
-                    reason: "model belum dipilih".into(),
-                });
-                continue;
-            }
+            };
 
             let key = settings.api_key(provider).to_string();
             let base = settings.base_url(provider);
@@ -144,16 +150,18 @@ pub async fn run<C: HttpClient, G: Gate>(
             };
 
             emit(Event::Working(agent.name.clone()));
-            match chat_with_fallback(
-                client,
-                &backend,
-                &models,
-                &system_prompt(agent, team),
-                &convo,
-            )
-            .await
-            {
-                Ok((_, text)) => {
+            let system = system_prompt(agent, team);
+            let answer = match room.failover {
+                Some(fo) => fo
+                    .chat(client, Some((provider, model.clone())), &system, &convo)
+                    .await
+                    .map(|(_, text)| text),
+                None => chat_with_fallback(client, &backend, &models, &system, &convo)
+                    .await
+                    .map(|(_, text)| text),
+            };
+            match answer {
+                Ok(text) => {
                     let text = text.trim().to_string();
                     said += 1;
                     convo.push(Turn {
@@ -239,6 +247,7 @@ mod tests {
             team,
             clock,
             gate,
+            failover: None,
         };
         let res = block_on(run(client, &room, question, &[], &mut |e| events.push(e)));
         (res, events)

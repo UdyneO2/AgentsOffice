@@ -6,10 +6,13 @@
 
 use crate::approver::{Ask, AskChannel, TuiApprover};
 use crate::backup::Backup;
-use crate::config::Config;
+use crate::config::{self, Config};
 use crate::store::{self, Note, Record};
 use crate::toolbox::LocalToolbox;
+use crate::ui;
 use crate::workspace::Workspace;
+use crossterm::event::KeyCode;
+use ratatui::layout::Rect;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
@@ -42,6 +45,126 @@ pub enum UiMsg {
     Failed(String),
 }
 
+/// Baris yang bisa disunting di panel setelan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupField {
+    Provider,
+    Model,
+    BaseUrl,
+    ApiKey,
+}
+
+impl SetupField {
+    pub const ALL: [SetupField; 4] = [
+        SetupField::Provider,
+        SetupField::Model,
+        SetupField::BaseUrl,
+        SetupField::ApiKey,
+    ];
+
+    fn index(self) -> usize {
+        match self {
+            SetupField::Provider => 0,
+            SetupField::Model => 1,
+            SetupField::BaseUrl => 2,
+            SetupField::ApiKey => 3,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SetupField::Provider => "Provider",
+            SetupField::Model => "Model",
+            SetupField::BaseUrl => "Base URL",
+            SetupField::ApiKey => "API key",
+        }
+    }
+
+    /// Provider dipilih dengan ←/→; sisanya diketik.
+    fn is_text(self) -> bool {
+        self != SetupField::Provider
+    }
+}
+
+/// Isi panel setelan: nilai baru yang belum disimpan ke config.
+pub struct Setup {
+    pub provider: Provider,
+    pub model: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub field: SetupField,
+    pub error: Option<String>,
+}
+
+impl Setup {
+    fn from_config(config: &Config, field: SetupField) -> Setup {
+        Setup {
+            provider: config.provider,
+            model: config.model.trim().to_string(),
+            base_url: config.base_url.trim().to_string(),
+            api_key: config.api_key.trim().to_string(),
+            field,
+            error: None,
+        }
+    }
+
+    fn next(&mut self) {
+        let index = (self.field.index() + 1) % SetupField::ALL.len();
+        self.field = SetupField::ALL[index];
+    }
+
+    fn prev(&mut self) {
+        let index = (self.field.index() + SetupField::ALL.len() - 1) % SetupField::ALL.len();
+        self.field = SetupField::ALL[index];
+    }
+
+    fn cycle_provider(&mut self, forward: bool) {
+        let len = Provider::ALL.len();
+        let pos = Provider::ALL
+            .iter()
+            .position(|p| *p == self.provider)
+            .unwrap_or(0);
+        let next = if forward { (pos + 1) % len } else { (pos + len - 1) % len };
+        self.provider = Provider::ALL[next];
+        self.error = None;
+    }
+
+    fn value_mut(&mut self) -> Option<&mut String> {
+        match self.field {
+            SetupField::Provider => None,
+            SetupField::Model => Some(&mut self.model),
+            SetupField::BaseUrl => Some(&mut self.base_url),
+            SetupField::ApiKey => Some(&mut self.api_key),
+        }
+    }
+
+    fn insert(&mut self, c: char) {
+        if !self.field.is_text() {
+            return;
+        }
+        if let Some(value) = self.value_mut() {
+            value.push(c);
+        }
+        self.error = None;
+    }
+
+    fn backspace(&mut self) {
+        if let Some(value) = self.value_mut() {
+            value.pop();
+        }
+    }
+
+    /// API key disamarkan supaya tidak terbaca orang di sebelah.
+    pub fn masked(&self) -> String {
+        let count = self.api_key.chars().count();
+        if count == 0 {
+            "(kosong)".to_string()
+        } else {
+            "•".repeat(count.min(200))
+        }
+    }
+}
+
 pub struct App {
     pub config: Config,
     pub agent: Agent,
@@ -53,8 +176,11 @@ pub struct App {
     pub quit: bool,
     /// Permintaan izin yang sedang menunggu jawaban; panel konfirmasi tampil penuh.
     pub ask: Option<Ask>,
+    /// Panel setelan provider/model/API key yang sedang terbuka.
+    pub setup: Option<Setup>,
     root: PathBuf,
     data: PathBuf,
+    config_file: PathBuf,
     record: Record,
     backup: Backup,
     transcript: Transcript,
@@ -94,6 +220,7 @@ impl App {
             agent,
             agents,
             data: store::data_dir(),
+            config_file: config::config_path(),
             record,
             messages: vec![],
             input: String::new(),
@@ -101,6 +228,7 @@ impl App {
             scroll: 0,
             quit: false,
             ask: None,
+            setup: None,
             root,
             backup,
             transcript: Transcript::new(),
@@ -270,11 +398,14 @@ impl App {
                 "sweeper",
                 "/help — bantuan\n\
                  /agent [id] — tampilkan atau ganti agen aktif sesi ini\n\
-                 /model [nama] — tampilkan atau ganti model sesi ini\n\
+                 /model [nama] — panel setelan model (atau ganti model sesi ini)\n\
+                 /api [key] — panel setelan API key (atau simpan key langsung)\n\
+                 /setup — panel provider, model, base URL, API key\n\
                  /report — tulis laporan Markdown sesi ini\n\
                  /undo — kembalikan perubahan berkas terakhir (dari .sweeper/backup)\n\
                  /clear — kosongkan percakapan dan mulai sesi baru\n\
                  /quit — keluar\n\n\
+                 Ketuk tombol di bawah layar atau geser untuk menggulir.\n\n\
                  Sesi JSON dan laporan Markdown tersimpan di ~/.local/share/sweeper/.\n\n\
                  Tool: read_file, write_file, edit_file, list_files, search_text, \
                  fetch_url, zip, run_command. Perubahan berkas dan perintah shell \
@@ -282,6 +413,14 @@ impl App {
             ),
             "/agent" => self.pick_agent(rest),
             "/model" => self.pick_model(rest),
+            "/setup" => self.open_setup(SetupField::Provider),
+            "/api" => {
+                if rest.is_empty() {
+                    self.open_setup(SetupField::ApiKey);
+                } else {
+                    self.set_api_key(rest);
+                }
+            }
             "/report" => {
                 self.write_report(false);
             }
@@ -360,7 +499,7 @@ impl App {
         }
     }
 
-    /// Menampilkan model aktif atau menggantinya untuk permintaan berikutnya.
+    /// Menampilkan panel setelan model, atau menggantinya untuk sesi ini saja.
     fn pick_model(&mut self, rest: &str) {
         if rest.is_empty() {
             let current = if self.config.model.trim().is_empty() {
@@ -369,14 +508,16 @@ impl App {
                 self.config.model.trim().to_string()
             };
             let candidates = self.config.models();
-            let mut text = format!("Model aktif: {current}\nGanti dengan /model <nama>.");
+            let mut text = format!("Model aktif: {current}");
             if candidates.len() > 1 {
                 text.push_str("\nCadangan bila kena limit:");
                 for model in candidates.iter().skip(1) {
                     text.push_str(&format!("\n- {model}"));
                 }
             }
+            text.push_str("\nSunting di panel lalu Enter untuk menyimpan permanen.");
             self.push("sweeper", text);
+            self.open_setup(SetupField::Model);
             return;
         }
         self.config.model = rest.to_string();
@@ -384,9 +525,172 @@ impl App {
         self.save_record();
         self.push(
             "sweeper",
-            format!("Model aktif: {rest} (sesi ini; sunting config untuk permanen)"),
+            format!("Model aktif: {rest} (sesi ini; /setup menyimpan permanen)"),
         );
         self.status = "model diganti".into();
+    }
+
+    /// Membuka panel setelan pada baris tertentu.
+    fn open_setup(&mut self, field: SetupField) {
+        if self.ask.is_some() {
+            self.status = "jawab konfirmasi dulu sebelum membuka setelan".into();
+            return;
+        }
+        if self.busy {
+            self.status = "tunggu permintaan ini selesai sebelum membuka setelan".into();
+            return;
+        }
+        self.setup = Some(Setup::from_config(&self.config, field));
+        self.status = "panel setelan: Tab pindah baris, Enter simpan, Esc batal".into();
+    }
+
+    /// Menyimpan API key langsung dari `/api <key>` tanpa menampilkannya.
+    fn set_api_key(&mut self, key: &str) {
+        self.config.api_key = key.trim().to_string();
+        match self.config.save_to(&self.config_file) {
+            Ok(path) => {
+                let count = self.config.api_key.chars().count();
+                self.push(
+                    "sweeper",
+                    format!("API key disimpan ({count} karakter) di {}.", path.display()),
+                );
+                self.status = "API key disimpan".into();
+            }
+            Err(e) => {
+                self.push("sweeper", format!("Gagal menyimpan API key: {e}"));
+                self.status = "gagal menyimpan API key".into();
+            }
+        }
+    }
+
+    /// Tombol di panel setelan: Tab/Shift+Tab, panah, Enter, Esc, dan ketikan.
+    pub fn setup_key(&mut self, code: KeyCode) {
+        if self.setup.is_none() {
+            return;
+        }
+        match code {
+            KeyCode::Esc => {
+                self.setup = None;
+                self.status = "setelan dibatalkan".into();
+            }
+            KeyCode::Enter => self.setup_save(),
+            KeyCode::Tab | KeyCode::Down => {
+                if let Some(setup) = self.setup.as_mut() {
+                    setup.next();
+                }
+            }
+            KeyCode::BackTab | KeyCode::Up => {
+                if let Some(setup) = self.setup.as_mut() {
+                    setup.prev();
+                }
+            }
+            KeyCode::Left | KeyCode::Right => {
+                let forward = code == KeyCode::Right;
+                if let Some(setup) = self.setup.as_mut() {
+                    if setup.field == SetupField::Provider {
+                        setup.cycle_provider(forward);
+                    }
+                }
+            }
+            KeyCode::Backspace => {
+                if let Some(setup) = self.setup.as_mut() {
+                    setup.backspace();
+                }
+            }
+            KeyCode::Char(c) => {
+                if let Some(setup) = self.setup.as_mut() {
+                    setup.insert(c);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Menerapkan panel setelan ke config lalu menyimpannya (0600).
+    fn setup_save(&mut self) {
+        let Some(mut setup) = self.setup.take() else {
+            return;
+        };
+        if setup.model.trim().is_empty() {
+            setup.error = Some("model belum diisi".into());
+            self.setup = Some(setup);
+            self.status = "model belum diisi".into();
+            return;
+        }
+        let env_key = std::env::var(config::key_env(setup.provider)).unwrap_or_default();
+        if setup.provider.needs_key()
+            && setup.api_key.trim().is_empty()
+            && env_key.trim().is_empty()
+        {
+            setup.error = Some(format!(
+                "API key {} masih kosong",
+                setup.provider.label()
+            ));
+            self.setup = Some(setup);
+            self.status = "API key kosong".into();
+            return;
+        }
+        let mut config = self.config.clone();
+        config.provider = setup.provider;
+        config.model = setup.model.trim().to_string();
+        config.base_url = setup.base_url.trim().to_string();
+        config.api_key = setup.api_key.trim().to_string();
+        match config.save_to(&self.config_file) {
+            Ok(path) => {
+                self.config = config;
+                self.record.provider = self.config.provider.id().to_string();
+                self.record.model = self.config.model.clone();
+                self.save_record();
+                let key = if self.config.api_key.is_empty() {
+                    "dari env".to_string()
+                } else {
+                    format!("{} karakter", self.config.api_key.chars().count())
+                };
+                self.push(
+                    "sweeper",
+                    format!(
+                        "Setelan disimpan: {}/{} · API key {key}\n{}",
+                        self.config.provider.id(),
+                        self.config.model,
+                        path.display()
+                    ),
+                );
+                self.status = "setelan disimpan".into();
+            }
+            Err(e) => {
+                setup.error = Some(format!("gagal menyimpan: {e}"));
+                self.setup = Some(setup);
+                self.status = "gagal menyimpan setelan".into();
+            }
+        }
+    }
+
+    /// Menangani ketukan (mouse/touch): tombol bawah atau baris panel setelan.
+    pub fn tap(&mut self, area: Rect, col: u16, row: u16) {
+        if self.ask.is_some() {
+            return;
+        }
+        if self.setup.is_some() {
+            match ui::setup_field_at(area, col, row) {
+                Some(ui::SETUP_SAVE) => self.setup_save(),
+                Some(ui::SETUP_CANCEL) => {
+                    self.setup = None;
+                    self.status = "setelan dibatalkan".into();
+                }
+                Some(index) => {
+                    if let Some(setup) = self.setup.as_mut() {
+                        if let Some(field) = SetupField::ALL.get(index) {
+                            setup.field = *field;
+                        }
+                    }
+                }
+                None => {}
+            }
+            return;
+        }
+        if let Some(label) = ui::hint_at(area, col, row) {
+            self.command(label);
+        }
     }
 
     /// Mengambil peristiwa worker dan permintaan konfirmasi, tanpa memblokir.
@@ -534,6 +838,117 @@ mod tests {
             ..Default::default()
         };
         App::new(config)
+    }
+
+    fn temp_config(tag: &str) -> PathBuf {
+        temp_data(tag).join("config.json")
+    }
+
+    #[test]
+    fn setup_panel_opens_on_api_command() {
+        let mut a = app();
+        a.command("/api");
+        let setup = a.setup.as_ref().expect("panel setelan terbuka");
+        assert_eq!(setup.field, SetupField::ApiKey);
+    }
+
+    #[test]
+    fn setup_panel_opens_on_model_command() {
+        let mut a = app();
+        a.command("/model");
+        assert_eq!(a.setup.as_ref().unwrap().field, SetupField::Model);
+    }
+
+    #[test]
+    fn setup_saves_config_and_masks_key() {
+        let mut a = app();
+        a.data = temp_data("setup");
+        a.config_file = temp_config("setup");
+        a.setup = Some(Setup {
+            provider: Provider::Gemini,
+            model: "gemini-2.5-flash".into(),
+            base_url: String::new(),
+            api_key: "rahasia-panjang".into(),
+            field: SetupField::ApiKey,
+            error: None,
+        });
+        a.setup_save();
+        assert!(a.setup.is_none(), "panel tertutup setelah simpan");
+        assert_eq!(a.config.provider, Provider::Gemini);
+        assert_eq!(a.config.model, "gemini-2.5-flash");
+        let saved: Config =
+            serde_json::from_str(&std::fs::read_to_string(&a.config_file).unwrap()).unwrap();
+        assert_eq!(saved.api_key, "rahasia-panjang");
+        let last = &a.messages.last().unwrap().text;
+        assert!(last.contains("15 karakter"));
+        assert!(!last.contains("rahasia"), "key tidak ditampilkan: {last}");
+        let _ = std::fs::remove_dir_all(temp_data("setup"));
+    }
+
+    #[test]
+    fn setup_rejects_empty_model() {
+        let mut a = app();
+        a.config_file = temp_config("setup-empty");
+        a.setup = Some(Setup {
+            provider: Provider::NineRouter,
+            model: "  ".into(),
+            base_url: String::new(),
+            api_key: String::new(),
+            field: SetupField::Model,
+            error: None,
+        });
+        a.setup_save();
+        let setup = a.setup.as_ref().expect("panel tetap terbuka");
+        assert!(setup.error.as_deref().unwrap_or("").contains("model"));
+    }
+
+    #[test]
+    fn setup_provider_cycles_with_arrow_keys() {
+        let mut a = app();
+        a.command("/setup");
+        assert_eq!(a.setup.as_ref().unwrap().provider, Provider::NineRouter);
+        a.setup_key(KeyCode::Right);
+        assert_eq!(a.setup.as_ref().unwrap().provider, Provider::Gemini);
+        a.setup_key(KeyCode::Left);
+        assert_eq!(a.setup.as_ref().unwrap().provider, Provider::NineRouter);
+        a.setup_key(KeyCode::Esc);
+        assert!(a.setup.is_none());
+    }
+
+    #[test]
+    fn typing_edits_selected_setup_field() {
+        let mut a = app();
+        a.command("/api");
+        a.setup_key(KeyCode::Char('x'));
+        a.setup_key(KeyCode::Char('y'));
+        a.setup_key(KeyCode::Backspace);
+        assert_eq!(a.setup.as_ref().unwrap().api_key, "x");
+    }
+
+    #[test]
+    fn tapping_hint_opens_panel_and_tapping_save_writes_config() {
+        let area = Rect::new(0, 0, 80, 24);
+        let mut a = app();
+        a.data = temp_data("tap");
+        a.config_file = temp_config("tap");
+        let hint = ui::hint_rects(area)
+            .into_iter()
+            .find(|(_, label)| *label == "/api")
+            .expect("tombol /api ada")
+            .0;
+        a.tap(area, hint.x + 1, hint.y);
+        assert_eq!(a.setup.as_ref().unwrap().field, SetupField::ApiKey);
+        a.setup_key(KeyCode::Char('k'));
+        let save = ui::setup_field_rects(area)
+            .into_iter()
+            .find(|(_, index)| *index == ui::SETUP_SAVE)
+            .expect("tombol simpan ada")
+            .0;
+        a.tap(area, save.x, save.y);
+        assert!(a.setup.is_none());
+        assert_eq!(a.config.api_key, "k");
+        assert!(a.config_file.exists());
+        let _ = std::fs::remove_dir_all(temp_data("tap"));
     }
 
     #[test]

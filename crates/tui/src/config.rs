@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use sweeper_core::model::Provider;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -41,6 +41,15 @@ fn home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Nama env yang menimpa API key provider.
+pub fn key_env(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Gemini => "SWEEPER_GEMINI_KEY",
+        Provider::OpenRouter => "SWEEPER_OPENROUTER_KEY",
+        Provider::NineRouter => "SWEEPER_NINEROUTER_KEY",
+    }
+}
+
 /// `~/.config/sweeper/config.json`, menghormati `XDG_CONFIG_HOME`.
 pub fn config_path() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
@@ -63,33 +72,32 @@ impl Config {
 
     /// Menulis berkas beserta foldernya; mode 0600 di Unix karena berisi API key.
     pub fn save(&self) -> Result<PathBuf, String> {
-        let path = config_path();
+        self.save_to(&config_path())
+    }
+
+    /// Menulis ke path tertentu; dipakai tes dan panel setelan TUI.
+    pub fn save_to(&self, path: &Path) -> Result<PathBuf, String> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)
                 .map_err(|e| format!("tidak bisa membuat {}: {e}", dir.display()))?;
         }
         let text = serde_json::to_string_pretty(self)
             .map_err(|e| format!("gagal menyusun config: {e}"))?;
-        fs::write(&path, format!("{text}\n"))
+        fs::write(path, format!("{text}\n"))
             .map_err(|e| format!("tidak bisa menulis {}: {e}", path.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = fs::Permissions::from_mode(0o600);
-            fs::set_permissions(&path, mode)
+            fs::set_permissions(path, mode)
                 .map_err(|e| format!("tidak bisa mengatur izin {}: {e}", path.display()))?;
         }
-        Ok(path)
+        Ok(path.to_path_buf())
     }
 
     /// API key efektif: env menang atas berkas.
     pub fn api_key(&self) -> String {
-        let env = match self.provider {
-            Provider::Gemini => "SWEEPER_GEMINI_KEY",
-            Provider::OpenRouter => "SWEEPER_OPENROUTER_KEY",
-            Provider::NineRouter => "SWEEPER_NINEROUTER_KEY",
-        };
-        match std::env::var(env) {
+        match std::env::var(key_env(self.provider)) {
             Ok(v) if !v.trim().is_empty() => v.trim().to_string(),
             _ => self.api_key.trim().to_string(),
         }

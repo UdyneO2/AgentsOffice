@@ -16,7 +16,10 @@ mod ui;
 mod workspace;
 
 use app::App;
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -43,9 +46,13 @@ Di dalam TUI:
   Enter kirim, PageUp/PageDown gulir, Ctrl+C keluar.
   Perubahan berkas dan perintah shell dikonfirmasi:
   y setujui, a setujui semua sisanya, n tolak.
-  /agent [id] ganti agen aktif, /model [nama] ganti model sesi ini.
+  /agent [id] ganti agen aktif, /model [nama] panel setelan atau ganti model sesi ini.
+  /api [key] panel setelan API key, /setup panel provider+model+API key.
   /report menulis laporan Markdown, /undo mengembalikan perubahan berkas
   terakhir dari .sweeper/backup.
+
+Sentuh (Termux): ketuk tombol [/model] [/api] [/help] di bawah layar, geser
+untuk menggulir, ketuk baris panel setelan untuk memilih.
 
 Sesi JSON dan laporan Markdown disimpan di ~/.local/share/sweeper/
 (sessions/ dan reports/); XDG_DATA_HOME dipakai bila absolut.";
@@ -160,13 +167,14 @@ fn show_config(cfg: &config::Config) -> io::Result<()> {
 fn setup_terminal() -> io::Result<Terminal<CrosstermBackend<Stdout>>> {
     enable_raw_mode()?;
     let mut out = io::stdout();
-    execute!(out, EnterAlternateScreen)?;
+    // Mouse capture membuat ketukan dan geser di Termux menjadi event.
+    execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
     Terminal::new(CrosstermBackend::new(out))
 }
 
 fn restore_terminal() -> io::Result<()> {
     disable_raw_mode()?;
-    execute!(io::stdout(), LeaveAlternateScreen)?;
+    execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen)?;
     Ok(())
 }
 
@@ -194,13 +202,25 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut App) 
         if !event::poll(Duration::from_millis(100))? {
             continue;
         }
-        let Event::Key(key) = event::read()? else {
-            continue;
-        };
-        if key.kind != KeyEventKind::Press {
-            continue;
+        match event::read()? {
+            Event::Key(key) if key.kind == KeyEventKind::Press => handle_key(app, key),
+            Event::Mouse(mouse) => {
+                let size = terminal.size()?;
+                let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
+                handle_mouse(app, area, mouse);
+            }
+            _ => {}
         }
-        handle_key(app, key);
+    }
+}
+
+/// Ketukan memilih tombol/baris panel; geser menggulir transkrip.
+fn handle_mouse(app: &mut App, area: ratatui::layout::Rect, mouse: MouseEvent) {
+    match mouse.kind {
+        MouseEventKind::ScrollUp => app.scroll = app.scroll.saturating_sub(3),
+        MouseEventKind::ScrollDown => app.scroll = app.scroll.saturating_add(3),
+        MouseEventKind::Down(MouseButton::Left) => app.tap(area, mouse.column, mouse.row),
+        _ => {}
     }
 }
 
@@ -222,6 +242,10 @@ fn handle_key(app: &mut App, key: KeyEvent) {
             KeyCode::PageDown => app.scroll = app.scroll.saturating_add(10),
             _ => {}
         }
+        return;
+    }
+    if app.setup.is_some() {
+        app.setup_key(key.code);
         return;
     }
     match key.code {

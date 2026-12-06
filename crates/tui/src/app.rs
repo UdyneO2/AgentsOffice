@@ -171,6 +171,7 @@ pub struct App {
     agents: Vec<Agent>,
     pub messages: Vec<Message>,
     pub input: String,
+    pub input_cursor: usize,
     pub status: String,
     pub scroll: u16,
     pub quit: bool,
@@ -224,8 +225,9 @@ impl App {
             record,
             messages: vec![],
             input: String::new(),
+            input_cursor: 0,
             status: "siap".to_string(),
-            scroll: 0,
+            scroll: u16::MAX,
             quit: false,
             ask: None,
             setup: None,
@@ -323,7 +325,115 @@ impl App {
             who,
             text: text.into(),
         });
-        self.scroll = u16::MAX;
+        // Pertahankan posisi gulir saat pengguna sedang membaca riwayat lama.
+    }
+
+    fn cursor_byte(&self) -> usize {
+        self.input
+            .char_indices()
+            .nth(self.input_cursor)
+            .map(|(i, _)| i)
+            .unwrap_or(self.input.len())
+    }
+
+    pub fn input_insert(&mut self, c: char) {
+        let i = self.cursor_byte();
+        self.input.insert(i, c);
+        self.input_cursor += 1;
+    }
+
+    pub fn input_backspace(&mut self) {
+        if self.input_cursor == 0 {
+            return;
+        }
+        self.input_cursor -= 1;
+        let i = self.cursor_byte();
+        self.input.remove(i);
+    }
+
+    pub fn input_delete(&mut self) {
+        if self.input_cursor >= self.input.chars().count() {
+            return;
+        }
+        let i = self.cursor_byte();
+        self.input.remove(i);
+    }
+
+    pub fn input_newline(&mut self) {
+        self.input_insert('\n');
+    }
+
+    pub fn input_move_left(&mut self) {
+        if self.input_cursor > 0 {
+            self.input_cursor -= 1;
+        }
+    }
+
+    pub fn input_move_right(&mut self) {
+        if self.input_cursor < self.input.chars().count() {
+            self.input_cursor += 1;
+        }
+    }
+
+    pub fn input_move_up(&mut self) {
+        let (line, col) = self.cursor_line_col();
+        if line == 0 {
+            return;
+        }
+        let starts = self.line_starts();
+        let prev_start = starts[line - 1];
+        let prev_len = starts[line] - starts[line - 1] - 1;
+        self.input_cursor = prev_start + col.min(prev_len);
+    }
+
+    pub fn input_move_down(&mut self) {
+        let (line, col) = self.cursor_line_col();
+        let starts = self.line_starts();
+        if line + 1 >= starts.len() {
+            return;
+        }
+        let next_start = starts[line + 1];
+        let next_len = if line + 2 < starts.len() {
+            starts[line + 2] - starts[line + 1] - 1
+        } else {
+            self.input.chars().count() - starts[line + 1]
+        };
+        self.input_cursor = next_start + col.min(next_len);
+    }
+
+    pub fn input_cursor_line(&self) -> usize {
+        self.cursor_line_col().0
+    }
+
+    pub fn input_cursor_col(&self) -> usize {
+        self.cursor_line_col().1
+    }
+
+    fn cursor_line_col(&self) -> (usize, usize) {
+        let mut line = 0usize;
+        let mut col = 0usize;
+        for (i, c) in self.input.chars().enumerate() {
+            if i == self.input_cursor {
+                break;
+            }
+            if c == '\n' {
+                line += 1;
+                col = 0;
+            } else {
+                col += 1;
+            }
+        }
+        (line, col)
+    }
+
+    fn line_starts(&self) -> Vec<usize> {
+        let mut starts = vec![0usize];
+        for (i, c) in self.input.chars().enumerate() {
+            if c == '\n' {
+                starts.push(i + 1);
+            }
+        }
+        starts
     }
 
     /// Menangani satu baris masukan: perintah garis miring atau pesan biasa.
@@ -334,6 +444,7 @@ impl App {
         }
         if line.starts_with('/') {
             self.input.clear();
+            self.input_cursor = 0;
             self.command(&line);
             return;
         }
@@ -353,7 +464,9 @@ impl App {
             return;
         }
         self.input.clear();
+        self.input_cursor = 0;
         self.push("kamu", line.clone());
+        self.scroll = u16::MAX;
         self.busy = true;
         self.status = "menunggu model…".into();
         self.start(line);
@@ -446,7 +559,7 @@ impl App {
             "/clear" => {
                 self.messages.clear();
                 self.transcript.clear();
-                self.scroll = 0;
+                self.scroll = u16::MAX;
                 let record = Record::new(
                     &self.root.display().to_string(),
                     &self.agent.name,

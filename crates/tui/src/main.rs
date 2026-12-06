@@ -217,8 +217,18 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut App) 
 /// Ketukan memilih tombol/baris panel; geser menggulir transkrip.
 fn handle_mouse(app: &mut App, area: ratatui::layout::Rect, mouse: MouseEvent) {
     match mouse.kind {
-        MouseEventKind::ScrollUp => app.scroll = app.scroll.saturating_sub(3),
-        MouseEventKind::ScrollDown => app.scroll = app.scroll.saturating_add(3),
+        MouseEventKind::ScrollUp => {
+            app.scroll = if app.scroll == u16::MAX {
+                u16::MAX.saturating_sub(3)
+            } else {
+                app.scroll.saturating_sub(3)
+            };
+        }
+        MouseEventKind::ScrollDown => {
+            if app.scroll != u16::MAX {
+                app.scroll = app.scroll.saturating_add(3);
+            }
+        }
         MouseEventKind::Down(MouseButton::Left) => app.tap(area, mouse.column, mouse.row),
         _ => {}
     }
@@ -250,15 +260,59 @@ fn handle_key(app: &mut App, key: KeyEvent) {
     }
     match key.code {
         KeyCode::Esc => app.quit = true,
-        KeyCode::Enter => app.submit(),
-        KeyCode::Backspace => {
-            app.input.pop();
+        KeyCode::Enter => {
+            if key.modifiers.contains(KeyModifiers::CONTROL)
+                || key.modifiers.contains(KeyModifiers::ALT)
+                || key.modifiers.contains(KeyModifiers::SHIFT)
+            {
+                app.input_newline();
+            } else {
+                app.submit();
+            }
         }
-        KeyCode::Char(c) => app.input.push(c),
-        KeyCode::Up => app.scroll = app.scroll.saturating_sub(1),
-        KeyCode::Down => app.scroll = app.scroll.saturating_add(1),
-        KeyCode::PageUp => app.scroll = app.scroll.saturating_sub(10),
-        KeyCode::PageDown => app.scroll = app.scroll.saturating_add(10),
+        KeyCode::Backspace => app.input_backspace(),
+        KeyCode::Delete => app.input_delete(),
+        KeyCode::Left => app.input_move_left(),
+        KeyCode::Right => app.input_move_right(),
+        KeyCode::Up => {
+            if app.input.is_empty() {
+                app.scroll = if app.scroll == u16::MAX {
+                    u16::MAX.saturating_sub(1)
+                } else {
+                    app.scroll.saturating_sub(1)
+                };
+            } else {
+                app.input_move_up();
+            }
+        }
+        KeyCode::Down => {
+            if app.input.is_empty() {
+                app.scroll = if app.scroll == u16::MAX {
+                    u16::MAX
+                } else {
+                    app.scroll.saturating_add(1)
+                };
+            } else {
+                app.input_move_down();
+            }
+        }
+        KeyCode::PageUp => {
+            app.scroll = if app.scroll == u16::MAX {
+                u16::MAX.saturating_sub(10)
+            } else {
+                app.scroll.saturating_sub(10)
+            };
+        }
+        KeyCode::PageDown => {
+            app.scroll = if app.scroll == u16::MAX {
+                u16::MAX
+            } else {
+                app.scroll.saturating_add(10)
+            };
+        }
+        KeyCode::End => app.scroll = u16::MAX,
+        KeyCode::Home => app.scroll = 0,
+        KeyCode::Char(c) => app.input_insert(c),
         _ => {}
     }
 }

@@ -120,7 +120,7 @@ fn draw_transcript(f: &mut Frame, app: &App, area: Rect) {
         let mut lines: Vec<Line> = FOX_ART.iter().map(|l| Line::from(Span::styled(*l, Style::default().fg(FOX)))).collect();
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            "Sweeper siap. Ketik pesan atau /help.",
+            "Belum ada pesan. Ketik pertanyaan atau /help.",
             Style::default().fg(MUTED),
         )));
         let paragraph = Paragraph::new(Text::from(lines))
@@ -140,7 +140,13 @@ fn draw_transcript(f: &mut Frame, app: &App, area: Rect) {
         let (rail, rail_color, text_color, panel_bg) = match m.who {
             "kamu" => ("┃", ACCENT, TEXT, Some(PANEL)),
             "tool" => ("┃", MUTED, MUTED, None),
-            _ => ("  ", MUTED, TEXT, None),
+            _ => {
+                if m.text.starts_with("Gagal") {
+                    ("  ", ERROR, ERROR, None)
+                } else {
+                    ("  ", MUTED, TEXT, None)
+                }
+            }
         };
         if let Some(bg) = panel_bg {
             lines.push(Line::from(Span::styled(
@@ -243,47 +249,65 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
     let block = Block::default()
         .borders(Borders::NONE)
         .style(Style::default().bg(ELEMENT));
-    let inner = Rect::new(area.x, area.y, area.width, area.height);
     f.render_widget(block, area);
-    // Rel kiri aksen pada baris pertama.
-    let rail = Rect::new(area.x, area.y, 2, 1);
+
+    // Area teks masukan: dua baris pertama, gulir agar kursor tetap terlihat.
+    let input_height = 2u16.min(area.height);
+    let cursor_line = app.input_cursor_line();
+    let scroll_y = cursor_line.saturating_sub(input_height as usize - 1) as u16;
+    let input_rect = Rect::new(area.x + 2, area.y, area.width.saturating_sub(2), input_height);
     f.render_widget(
-        Paragraph::new("┃ ").style(Style::default().fg(ACCENT).bg(ELEMENT)),
-        rail,
-    );
-    let input_rect = Rect::new(area.x + 2, area.y, area.width.saturating_sub(2), 1);
-    f.render_widget(
-        Paragraph::new(app.input.as_str()).style(Style::default().fg(TEXT).bg(ELEMENT)),
+        Paragraph::new(app.input.as_str())
+            .style(Style::default().fg(TEXT).bg(ELEMENT))
+            .scroll((scroll_y, 0)),
         input_rect,
     );
+    // Rel kiri aksen.
+    let rail = Rect::new(area.x, area.y, 2, input_height);
+    f.render_widget(
+        Paragraph::new("┃ ".repeat(input_height as usize))
+            .style(Style::default().fg(ACCENT).bg(ELEMENT)),
+        rail,
+    );
+
     // Baris label agen/model.
-    let label_rect = Rect::new(area.x, area.y + 1, area.width, 1);
-    let label = format!(
-        "  Sweeper · {} {}",
-        if app.config.model.trim().is_empty() {
-            "(model belum diisi)"
-        } else {
-            app.config.model.trim()
-        },
-        app.config.provider.id()
-    );
-    f.render_widget(
-        Paragraph::new(label).style(Style::default().fg(MUTED).bg(ELEMENT)),
-        label_rect,
-    );
-    // Pemisah setengah blok.
-    let sep_rect = Rect::new(area.x, area.y + 2, area.width, 1);
-    f.render_widget(
-        Paragraph::new("▀".repeat(area.width as usize))
-            .style(Style::default().fg(ELEMENT).bg(BG)),
-        sep_rect,
-    );
+    let label_y = area.y + input_height;
+    if label_y < area.y + area.height {
+        let label_rect = Rect::new(area.x, label_y, area.width, 1);
+        let label = format!(
+            "  Sweeper · {} {} · Ctrl+J baris baru",
+            if app.config.model.trim().is_empty() {
+                "(model belum diisi)"
+            } else {
+                app.config.model.trim()
+            },
+            app.config.provider.id()
+        );
+        f.render_widget(
+            Paragraph::new(label).style(Style::default().fg(MUTED).bg(ELEMENT)),
+            label_rect,
+        );
+    }
+
+    // Pemisah.
+    let sep_y = area.y + input_height + 1;
+    if sep_y < area.y + area.height {
+        let sep_rect = Rect::new(area.x, sep_y, area.width, 1);
+        f.render_widget(
+            Paragraph::new("▀".repeat(area.width as usize))
+                .style(Style::default().fg(ELEMENT).bg(BG)),
+            sep_rect,
+        );
+    }
+
     // Kursor.
     if app.setup.is_none() {
-        let x = input_rect.x + (app.input.chars().count() as u16).min(input_rect.width.saturating_sub(1));
-        f.set_cursor_position((x, area.y));
+        let cursor_col = app.input_cursor_col();
+        let visible_line = cursor_line.saturating_sub(scroll_y as usize);
+        let x = input_rect.x + (cursor_col as u16).min(input_rect.width.saturating_sub(1));
+        let y = area.y + (visible_line as u16).min(input_height.saturating_sub(1));
+        f.set_cursor_position((x, y));
     }
-    let _ = inner;
 }
 
 /// Kotak tombol ketuk berurutan dari kiri.

@@ -66,10 +66,16 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     } else {
         app.config.model.trim()
     };
+    let agent = if app.agent.name.trim().is_empty() {
+        "(agen belum dipilih)"
+    } else {
+        app.agent.name.trim()
+    };
     let text = format!(
-        " {}/{} | {} | {} | /help untuk bantuan",
+        " {}/{} | agen {} | {} | {} | /help untuk bantuan",
         app.config.provider.id(),
         model,
+        agent,
         key,
         app.status
     );

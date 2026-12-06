@@ -7,6 +7,7 @@
 use crate::approver::{Ask, AskChannel, TuiApprover};
 use crate::backup::Backup;
 use crate::config::Config;
+use crate::store::{self, Note, Record};
 use crate::toolbox::LocalToolbox;
 use crate::workspace::Workspace;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 use sweeper_core::ai::Backend;
 use sweeper_core::http::ReqwestClient;
-use sweeper_core::model::Provider;
+use sweeper_core::model::{default_team, Agent, Provider};
 use sweeper_core::tool_loop::{self, Transcript};
 use sweeper_core::tools::{Decision, ToolEvent};
 
@@ -43,6 +44,8 @@ pub enum UiMsg {
 
 pub struct App {
     pub config: Config,
+    pub agent: Agent,
+    agents: Vec<Agent>,
     pub messages: Vec<Message>,
     pub input: String,
     pub status: String,
@@ -51,6 +54,8 @@ pub struct App {
     /// Permintaan izin yang sedang menunggu jawaban; panel konfirmasi tampil penuh.
     pub ask: Option<Ask>,
     root: PathBuf,
+    data: PathBuf,
+    record: Record,
     backup: Backup,
     transcript: Transcript,
     busy: bool,
@@ -76,8 +81,20 @@ impl App {
         let (ask_tx, ask_rx) = channel();
         let root = project_root(&config);
         let backup = Backup::new(&root);
+        let agents = default_team();
+        let agent = agents[0].clone();
+        let record = Record::new(
+            &root.display().to_string(),
+            &agent.name,
+            config.provider.id(),
+            &config.model,
+        );
         let mut app = App {
             config,
+            agent,
+            agents,
+            data: store::data_dir(),
+            record,
             messages: vec![],
             input: String::new(),
             status: "siap".to_string(),
@@ -110,6 +127,68 @@ impl App {
         } else if self.config.api_key().is_empty() && self.config.provider.needs_key() {
             self.status = "API key kosong: isi di config atau lewat env".into();
         }
+    }
+
+    /// System prompt: instruksi Mode Code ditambah peran agen aktif.
+    fn system_prompt(&self) -> String {
+        format!(
+            "{SYSTEM}\n\nAgen aktif: {} — {}.\n{}",
+            self.agent.name, self.agent.role, self.agent.prompt
+        )
+    }
+
+    /// Menyalin percakapan ke sesi supaya bisa disimpan sebagai JSON dan laporan.
+    fn sync_notes(&mut self) {
+        self.record.notes = self
+            .messages
+            .iter()
+            .map(|m| Note {
+                who: m.who.to_string(),
+                text: m.text.clone(),
+            })
+            .collect();
+        self.record.model = self.config.model.trim().to_string();
+    }
+
+    fn save_record(&mut self) {
+        self.sync_notes();
+        if let Err(e) = self.record.save_in(&self.data.join("sessions")) {
+            self.status = format!("gagal menyimpan sesi: {e}");
+        }
+    }
+
+    /// Menulis laporan sesi sekarang; `quiet` dipakai saat keluar.
+    fn write_report(&mut self, quiet: bool) -> Option<PathBuf> {
+        self.sync_notes();
+        match self.record.write_report_in(&self.data.join("reports")) {
+            Ok(path) => {
+                if !quiet {
+                    self.push("sweeper", format!("Laporan ditulis: {}", path.display()));
+                    self.status = "laporan ditulis".into();
+                }
+                Some(path)
+            }
+            Err(e) => {
+                if !quiet {
+                    self.push("sweeper", format!("Gagal menulis laporan: {e}"));
+                }
+                self.status = format!("gagal menulis laporan: {e}");
+                None
+            }
+        }
+    }
+
+    /// Dipanggil saat keluar: simpan sesi JSON lalu tulis laporan Markdown.
+    /// Sesi tanpa pertanyaan pengguna tidak disimpan supaya tidak menumpuk berkas kosong.
+    pub fn finish(&mut self) -> Result<Option<PathBuf>, String> {
+        if !self.messages.iter().any(|m| m.who == "kamu") {
+            return Ok(None);
+        }
+        self.sync_notes();
+        self.record.save_in(&self.data.join("sessions"))?;
+        self.record
+            .write_report_in(&self.data.join("reports"))
+            .map(Some)
     }
 
     fn push(&mut self, who: &'static str, text: impl Into<String>) {
@@ -162,11 +241,12 @@ impl App {
         let models = self.config.models();
         let history = self.transcript.clone();
         let root = self.root.clone();
+        let system = self.system_prompt();
         let spawned = thread::Builder::new()
             .name("sweeper-ai".into())
             .spawn(move || {
                 let result = run_request(
-                    &root, &key, &base, provider, &models, &history, &prompt, &ui, &asks,
+                    &root, &key, &base, provider, &models, &history, &system, &prompt, &ui, &asks,
                 );
                 let msg = match result {
                     Ok(transcript) => UiMsg::Done { transcript },
@@ -181,17 +261,30 @@ impl App {
     }
 
     fn command(&mut self, line: &str) {
-        match line {
+        let (name, rest) = match line.split_once(char::is_whitespace) {
+            Some((n, r)) => (n, r.trim()),
+            None => (line, ""),
+        };
+        match name {
             "/help" => self.push(
                 "sweeper",
                 "/help — bantuan\n\
+                 /agent [id] — tampilkan atau ganti agen aktif sesi ini\n\
+                 /model [nama] — tampilkan atau ganti model sesi ini\n\
+                 /report — tulis laporan Markdown sesi ini\n\
                  /undo — kembalikan perubahan berkas terakhir (dari .sweeper/backup)\n\
-                 /clear — kosongkan percakapan dan riwayat konteks\n\
+                 /clear — kosongkan percakapan dan mulai sesi baru\n\
                  /quit — keluar\n\n\
+                 Sesi JSON dan laporan Markdown tersimpan di ~/.local/share/sweeper/.\n\n\
                  Tool: read_file, write_file, edit_file, list_files, search_text, \
                  fetch_url, zip, run_command. Perubahan berkas dan perintah shell \
                  meminta izin: y setujui, a setujui semua sisanya, n tolak.",
             ),
+            "/agent" => self.pick_agent(rest),
+            "/model" => self.pick_model(rest),
+            "/report" => {
+                self.write_report(false);
+            }
             "/undo" => {
                 if self.busy {
                     self.push(
@@ -216,6 +309,13 @@ impl App {
                 self.messages.clear();
                 self.transcript.clear();
                 self.scroll = 0;
+                let record = Record::new(
+                    &self.root.display().to_string(),
+                    &self.agent.name,
+                    self.config.provider.id(),
+                    &self.config.model,
+                );
+                self.record = record;
                 self.status = "percakapan dikosongkan".into();
             }
             "/quit" => self.quit = true,
@@ -223,6 +323,70 @@ impl App {
                 self.status = format!("perintah tidak dikenal: {other}");
             }
         }
+    }
+
+    /// Menampilkan daftar agen atau mengganti agen aktif (satu agen per sesi).
+    fn pick_agent(&mut self, rest: &str) {
+        if rest.is_empty() {
+            let mut text = format!(
+                "Agen aktif: {} ({}). Pilih dengan /agent <id>:",
+                self.agent.name, self.agent.id
+            );
+            for a in &self.agents {
+                text.push_str(&format!("\n- {} — {} · {}", a.id, a.name, a.role));
+            }
+            self.push("sweeper", text);
+            return;
+        }
+        let found = self
+            .agents
+            .iter()
+            .find(|a| a.id.eq_ignore_ascii_case(rest) || a.name.eq_ignore_ascii_case(rest))
+            .cloned();
+        match found {
+            Some(agent) => {
+                self.agent = agent;
+                self.record.agent = self.agent.name.clone();
+                self.save_record();
+                self.push(
+                    "sweeper",
+                    format!("Agen aktif: {} — {}", self.agent.name, self.agent.role),
+                );
+                self.status = "agen diganti".into();
+            }
+            None => {
+                self.status = format!("agen tidak dikenal: {rest} (lihat /agent)");
+            }
+        }
+    }
+
+    /// Menampilkan model aktif atau menggantinya untuk permintaan berikutnya.
+    fn pick_model(&mut self, rest: &str) {
+        if rest.is_empty() {
+            let current = if self.config.model.trim().is_empty() {
+                "(belum diisi)".to_string()
+            } else {
+                self.config.model.trim().to_string()
+            };
+            let candidates = self.config.models();
+            let mut text = format!("Model aktif: {current}\nGanti dengan /model <nama>.");
+            if candidates.len() > 1 {
+                text.push_str("\nCadangan bila kena limit:");
+                for model in candidates.iter().skip(1) {
+                    text.push_str(&format!("\n- {model}"));
+                }
+            }
+            self.push("sweeper", text);
+            return;
+        }
+        self.config.model = rest.to_string();
+        self.record.model = rest.to_string();
+        self.save_record();
+        self.push(
+            "sweeper",
+            format!("Model aktif: {rest} (sesi ini; sunting config untuk permanen)"),
+        );
+        self.status = "model diganti".into();
     }
 
     /// Mengambil peristiwa worker dan permintaan konfirmasi, tanpa memblokir.
@@ -240,6 +404,7 @@ impl App {
                     self.transcript = transcript;
                     self.busy = false;
                     self.status = "siap".into();
+                    self.save_record();
                 }
                 UiMsg::Failed(e) => {
                     self.busy = false;
@@ -319,6 +484,7 @@ fn run_request(
     provider: Provider,
     models: &[String],
     history: &Transcript,
+    system: &str,
     prompt: &str,
     ui: &Sender<UiMsg>,
     asks: &Sender<AskChannel>,
@@ -342,7 +508,7 @@ fn run_request(
         backend: &backend,
         models,
         config: &config,
-        system: SYSTEM,
+        system,
         toolbox: &toolbox,
         approver: &approver,
     };
@@ -452,5 +618,87 @@ mod tests {
             .messages
             .iter()
             .any(|m| m.text.contains("Belum ada cadangan")));
+    }
+
+    fn temp_data(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("sweeper-tui-{}-{tag}", std::process::id()))
+    }
+
+    #[test]
+    fn agent_command_switches_active_agent() {
+        let mut a = app();
+        a.data = temp_data("agent");
+        assert_eq!(a.agent.id, "leader");
+        a.command("/agent writer");
+        assert_eq!(a.agent.id, "writer");
+        assert_eq!(a.record.agent, "Writer");
+        a.command("/agent tidak-ada");
+        assert!(a.status.contains("tidak dikenal"));
+        assert_eq!(a.agent.id, "writer", "agen tetap saat id salah");
+        let _ = std::fs::remove_dir_all(temp_data("agent"));
+    }
+
+    #[test]
+    fn model_command_replaces_model_for_session() {
+        let mut a = app();
+        a.data = temp_data("model");
+        a.command("/model lain:free");
+        assert_eq!(a.config.model, "lain:free");
+        assert_eq!(a.record.model, "lain:free");
+        let _ = std::fs::remove_dir_all(temp_data("model"));
+    }
+
+    #[test]
+    fn system_prompt_follows_active_agent() {
+        let mut a = app();
+        a.data = temp_data("prompt");
+        assert!(a.system_prompt().contains("Leader"));
+        a.command("/agent reviewer");
+        let prompt = a.system_prompt();
+        assert!(prompt.contains("Reviewer"));
+        assert!(prompt.contains("Mode Code"));
+        let _ = std::fs::remove_dir_all(temp_data("prompt"));
+    }
+
+    #[test]
+    fn report_command_writes_markdown_file() {
+        let mut a = app();
+        a.data = temp_data("report");
+        a.push("kamu", "halo");
+        a.command("/report");
+        let reports = a.data.join("reports");
+        let file = std::fs::read_dir(&reports)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("### kamu"));
+        assert!(text.contains("halo"));
+        let _ = std::fs::remove_dir_all(temp_data("report"));
+    }
+
+    #[test]
+    fn finish_skips_session_without_user_message() {
+        let mut a = app();
+        a.data = temp_data("finish");
+        assert_eq!(a.finish().unwrap(), None);
+        assert!(!a.data.join("sessions").exists());
+    }
+
+    #[test]
+    fn finish_saves_session_and_report() {
+        let mut a = app();
+        a.data = temp_data("finish-full");
+        a.push("kamu", "baca a.rs");
+        let report = a.finish().unwrap().expect("laporan ditulis");
+        assert!(report.exists());
+        let sessions: Vec<_> = std::fs::read_dir(a.data.join("sessions"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(sessions.len(), 1);
+        let _ = std::fs::remove_dir_all(temp_data("finish-full"));
     }
 }

@@ -10,6 +10,7 @@ mod approver;
 mod backup;
 mod config;
 mod diff;
+mod store;
 mod toolbox;
 mod ui;
 mod workspace;
@@ -42,7 +43,12 @@ Di dalam TUI:
   Enter kirim, PageUp/PageDown gulir, Ctrl+C keluar.
   Perubahan berkas dan perintah shell dikonfirmasi:
   y setujui, a setujui semua sisanya, n tolak.
-  /undo mengembalikan perubahan berkas terakhir dari .sweeper/backup.";
+  /agent [id] ganti agen aktif, /model [nama] ganti model sesi ini.
+  /report menulis laporan Markdown, /undo mengembalikan perubahan berkas
+  terakhir dari .sweeper/backup.
+
+Sesi JSON dan laporan Markdown disimpan di ~/.local/share/sweeper/
+(sessions/ dan reports/); XDG_DATA_HOME dipakai bila absolut.";
 
 fn main() -> io::Result<()> {
     let mut root = String::new();
@@ -168,7 +174,13 @@ fn run(cfg: config::Config) -> io::Result<()> {
     let mut terminal = setup_terminal()?;
     let mut app = App::new(cfg);
     let result = event_loop(&mut terminal, &mut app);
+    let saved = app.finish();
     let restored = restore_terminal();
+    match saved {
+        Ok(Some(path)) => println!("Laporan sesi: {}", path.display()),
+        Ok(None) => {}
+        Err(e) => eprintln!("Gagal menyimpan sesi: {e}"),
+    }
     result.and(restored)
 }
 

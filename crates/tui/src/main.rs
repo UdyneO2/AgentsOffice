@@ -47,7 +47,8 @@ Di dalam TUI:
   Perubahan berkas dan perintah shell dikonfirmasi:
   y setujui, a setujui semua sisanya, n tolak.
   /agent [id] ganti agen aktif, /model [nama] panel setelan atau ganti model sesi ini.
-  /api [key] panel setelan API key, /setup panel provider+model+API key.
+  /models ambil daftar model (9router gagal akan dicoba OpenRouter), /api [key] panel setelan API key.
+  /setup panel provider+model+API key.
   /report menulis laporan Markdown, /undo mengembalikan perubahan berkas
   terakhir dari .sweeper/backup.
 

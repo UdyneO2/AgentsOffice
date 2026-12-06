@@ -23,7 +23,7 @@ const FOX: Color = Color::Rgb(250, 140, 60);
 const FOX_ART: [&str; 3] = ["  /\\_/\\  ", " ( o.o ) ", "  > ^ <  "];
 
 /// Tombol di bawah layar: bisa diketuk (mouse/touch Termux) atau diketik.
-pub const HINTS: [&str; 4] = ["/model", "/api", "/help", "AUTO"];
+pub const HINTS: [&str; 5] = ["/model", "/models", "/api", "/help", "AUTO"];
 /// Indeks tombol pada panel setelan.
 pub const SETUP_SAVE: usize = 4;
 pub const SETUP_CANCEL: usize = 5;
@@ -576,6 +576,7 @@ mod tests {
     fn draws_hint_buttons() {
         let text = screen(&app());
         assert!(text.contains("[ /model ]"), "{text}");
+        assert!(text.contains("[ /models ]"));
         assert!(text.contains("[ /api ]"));
         assert!(text.contains("[ /help ]"));
     }

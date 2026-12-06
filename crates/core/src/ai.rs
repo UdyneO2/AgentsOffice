@@ -836,4 +836,18 @@ mod tool_tests {
             .unwrap_err();
         assert!(matches!(err, AiError::Http { code: 400, .. }));
     }
+    #[test]
+    fn backoff_sleep_waits_on_host() {
+        let start = std::time::Instant::now();
+        backoff_sleep(0);
+        assert!(start.elapsed() >= std::time::Duration::from_millis(180));
+    }
+
+    #[test]
+    fn list_models_reports_success_count() {
+        let c = MockClient::new(vec![MockClient::ok(r#"{"data":[{"id":"a:free"},{"id":"b"}]}"#)]);
+        let list = block_on(list_models(&c, &router(), true)).unwrap();
+        assert_eq!(list, vec!["a:free".to_string()]);
+    }
+
 }

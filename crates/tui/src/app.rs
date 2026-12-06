@@ -585,6 +585,7 @@ impl App {
                 "/help — bantuan\n\
                  /agent [id] — tampilkan atau ganti agen aktif sesi ini\n\
                  /model [nama] — panel setelan model (atau ganti model sesi ini)\n\
+                 /models — ambil daftar model; 9router gagal akan dicoba OpenRouter\n\
                  /api [key] — panel setelan API key (atau simpan key langsung)\n\
                  /setup — panel provider, model, base URL, API key\n\
                  /report — tulis laporan Markdown sesi ini\n\
@@ -886,6 +887,64 @@ impl App {
     }
 
     /// Mengambil peristiwa worker dan permintaan konfirmasi, tanpa memblokir.
+    pub fn handle_ui_msg(&mut self, msg: UiMsg) {
+        match msg {
+            UiMsg::Event(event) => self.on_event(event),
+            UiMsg::Done { transcript } => {
+                self.transcript = transcript;
+                self.busy = false;
+                self.status = "siap".into();
+                self.save_record();
+            }
+            UiMsg::Failed(e) => {
+                self.busy = false;
+                self.status = "gagal".into();
+                self.push("sweeper", format!("Gagal: {e}"));
+            }
+            UiMsg::Models(result) => {
+                self.models_fetching = false;
+                match result {
+                    Ok(list) if !list.is_empty() => {
+                        if self.config.model.trim().is_empty() {
+                            self.config.model = list[0].clone();
+                        }
+                        self.config.models = list.clone();
+                        let _ = self.config.save_to(&self.config_file);
+                        self.record.model = self.config.model.clone();
+                        self.status = format!("{} model diambil", list.len());
+                    }
+                    Ok(_) => {
+                        self.status = "tidak ada model yang cocok".into();
+                        self.push(
+                            "sweeper",
+                            "Tidak ada model yang cocok. Jalankan /setup untuk memilih provider/model.",
+                        );
+                    }
+                    Err(e) => {
+                        if self.config.provider == Provider::NineRouter {
+                            self.push(
+                                "sweeper",
+                                format!("9router tidak tersedia: {e}. Mencoba OpenRouter model gratis…"),
+                            );
+                            self.config.provider = Provider::OpenRouter;
+                            self.config.model.clear();
+                            self.config.base_url.clear();
+                            self.fetch_models();
+                        } else {
+                            self.status = format!("gagal mengambil model: {e}");
+                            self.push(
+                                "sweeper",
+                                format!(
+                                    "Gagal mengambil model: {e}. Jalankan /setup untuk memilih provider/model dan API key."
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub fn poll(&mut self) {
         while let Ok((ask, reply)) = self.ask_rx.try_recv() {
             self.ask = Some(ask);
@@ -894,41 +953,7 @@ impl App {
             self.status = "menunggu konfirmasi: y setujui, a setujui semua, n tolak".into();
         }
         while let Ok(msg) = self.ui_rx.try_recv() {
-            match msg {
-                UiMsg::Event(event) => self.on_event(event),
-                UiMsg::Done { transcript } => {
-                    self.transcript = transcript;
-                    self.busy = false;
-                    self.status = "siap".into();
-                    self.save_record();
-                }
-                UiMsg::Failed(e) => {
-                    self.busy = false;
-                    self.status = "gagal".into();
-                    self.push("sweeper", format!("Gagal: {e}"));
-                }
-                UiMsg::Models(result) => {
-                    self.models_fetching = false;
-                    match result {
-                        Ok(list) if !list.is_empty() => {
-                            if self.config.model.trim().is_empty() {
-                                self.config.model = list[0].clone();
-                            }
-                            self.config.models = list.clone();
-                            let _ = self.config.save_to(&self.config_file);
-                            self.record.model = self.config.model.clone();
-                            self.status = format!("{} model diambil", list.len());
-                        }
-                        Ok(_) => {
-                            self.status = "tidak ada model yang cocok".into();
-                        }
-                        Err(e) => {
-                            self.status = format!("gagal mengambil model: {e}");
-                            self.push("sweeper", format!("Gagal mengambil model: {e}"));
-                        }
-                    }
-                }
-            }
+            self.handle_ui_msg(msg);
         }
     }
 
@@ -1329,4 +1354,57 @@ mod tests {
         assert_eq!(sessions.len(), 1);
         let _ = std::fs::remove_dir_all(temp_data("finish-full"));
     }
+    #[test]
+    fn fetch_models_sets_fetching_state() {
+        let mut a = app();
+        a.data = temp_data("fetch");
+        a.config_file = temp_config("fetch");
+        a.fetch_models();
+        assert!(a.models_fetching);
+        assert!(a.status.contains("mengambil"));
+        let _ = std::fs::remove_dir_all(temp_data("fetch"));
+    }
+
+    #[test]
+    fn poll_models_result_sets_model_and_config() {
+        let mut a = app();
+        a.data = temp_data("poll-model");
+        a.config_file = temp_config("poll-model");
+        a.config.model.clear();
+        a.models_fetching = true;
+        a.handle_ui_msg(UiMsg::Models(Ok(vec!["m1".into(), "m2".into()])));
+        assert!(!a.models_fetching);
+        assert_eq!(a.config.model, "m1");
+        assert_eq!(a.config.models, vec!["m1".to_string(), "m2".to_string()]);
+        assert!(a.config_file.exists());
+        let _ = std::fs::remove_dir_all(temp_data("poll-model"));
+    }
+
+    #[test]
+    fn poll_models_error_falls_back_from_ninerouter() {
+        let mut a = app();
+        a.data = temp_data("poll-fallback");
+        a.config_file = temp_config("poll-fallback");
+        a.config.provider = Provider::NineRouter;
+        a.models_fetching = true;
+        a.handle_ui_msg(UiMsg::Models(Err("boom".into())));
+        assert_eq!(a.config.provider, Provider::OpenRouter);
+        assert!(a.models_fetching);
+        let _ = std::fs::remove_dir_all(temp_data("poll-fallback"));
+    }
+
+    #[test]
+    fn poll_models_error_prompts_for_other_provider() {
+        let mut a = app();
+        a.data = temp_data("poll-error");
+        a.config_file = temp_config("poll-error");
+        a.config.provider = Provider::OpenRouter;
+        a.models_fetching = true;
+        a.handle_ui_msg(UiMsg::Models(Err("boom".into())));
+        assert!(!a.models_fetching);
+        assert!(a.status.contains("gagal mengambil model"));
+        assert!(a.messages.iter().any(|m| m.text.contains("setup")));
+        let _ = std::fs::remove_dir_all(temp_data("poll-error"));
+    }
+
 }

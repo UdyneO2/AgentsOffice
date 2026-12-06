@@ -176,6 +176,8 @@ pub struct App {
     pub input_cursor: usize,
     pub auto_index: usize,
     pub models_fetching: bool,
+    /// Provider yang sedang diambil daftar modelnya (untuk pengambilan tertunda).
+    pub models_fetching_for: Option<Provider>,
     pub status: String,
     pub scroll: u16,
     pub quit: bool,
@@ -232,6 +234,7 @@ impl App {
             input_cursor: 0,
             auto_index: 0,
             models_fetching: false,
+            models_fetching_for: None,
             status: "siap".to_string(),
             scroll: u16::MAX,
             quit: false,
@@ -254,28 +257,7 @@ impl App {
         });
         app.note_problem();
         if app.config.model.trim().is_empty() {
-            let ui_tx = app.ui_tx.clone();
-            let provider = app.config.provider;
-            let key = app.config.api_key();
-            let base = app.config.base_url();
-            app.models_fetching = true;
-            app.status = "mengambil daftar model…".into();
-            std::thread::spawn(move || {
-                let result = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-                    Ok(rt) => {
-                        let client = sweeper_core::http::ReqwestClient::new();
-                        let backend = sweeper_core::ai::Backend {
-                            provider,
-                            api_key: &key,
-                            base_url: &base,
-                        };
-                        rt.block_on(sweeper_core::ai::list_models(&client, &backend, true))
-                            .map_err(|e| e.to_string())
-                    }
-                    Err(e) => Err(format!("runtime gagal: {e}")),
-                };
-                let _ = ui_tx.send(UiMsg::Models(result));
-            });
+            app.fetch_models();
         }
         app
     }
@@ -466,16 +448,42 @@ impl App {
         starts
     }
 
-    pub fn fetch_models(&mut self) {
+    /// Mengambil daftar model untuk provider tertentu (pengambilan tertunda/deferred).
+    /// Hasil disimpan di cache provider; jika provider aktif, juga diterapkan ke config.
+    pub fn fetch_models_for(&mut self, provider: Provider) {
         if self.models_fetching {
             self.status = "sedang mengambil model…".into();
             return;
         }
+        // Jika cache sudah ada, pakai langsung tanpa jaringan (deferred).
+        if let Some(cached) = self.config.models_cache.get(provider.id()).cloned() {
+            if !cached.is_empty() {
+                if provider == self.config.provider {
+                    if self.config.model.trim().is_empty() {
+                        self.config.model = cached[0].clone();
+                    }
+                    self.config.models = cached.clone();
+                    let _ = self.config.save_to(&self.config_file);
+                    self.record.model = self.config.model.clone();
+                    self.status = format!("{} model (cache)", cached.len());
+                }
+                return;
+            }
+        }
         let ui_tx = self.ui_tx.clone();
-        let provider = self.config.provider;
-        let key = self.config.api_key();
-        let base = self.config.base_url();
+        // gunakan api key/base url sesuai provider yang diminta
+        let key = if provider == self.config.provider {
+            self.config.api_key()
+        } else {
+            std::env::var(crate::config::key_env(provider)).unwrap_or_default()
+        };
+        let base = if provider == self.config.provider {
+            self.config.base_url()
+        } else {
+            provider.default_base().to_string()
+        };
         self.models_fetching = true;
+        self.models_fetching_for = Some(provider);
         self.status = "mengambil daftar model…".into();
         std::thread::spawn(move || {
             let result = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
@@ -493,6 +501,10 @@ impl App {
             };
             let _ = ui_tx.send(UiMsg::Models(result));
         });
+    }
+
+    pub fn fetch_models(&mut self) {
+        self.fetch_models_for(self.config.provider);
     }
 
     pub fn auto_recommend(&mut self) {
@@ -780,6 +792,12 @@ impl App {
                         setup.cycle_provider(forward);
                     }
                 }
+                // Pengambilan model tertunda: ambil saat provider dipilih.
+                if let Some(setup) = self.setup.as_ref() {
+                    if setup.field == SetupField::Provider {
+                        self.fetch_models_for(setup.provider);
+                    }
+                }
             }
             KeyCode::Backspace => {
                 if let Some(setup) = self.setup.as_mut() {
@@ -903,14 +921,21 @@ impl App {
             }
             UiMsg::Models(result) => {
                 self.models_fetching = false;
+                let provider = self.models_fetching_for.take().unwrap_or(self.config.provider);
                 match result {
                     Ok(list) if !list.is_empty() => {
-                        if self.config.model.trim().is_empty() {
-                            self.config.model = list[0].clone();
+                        // simpan ke cache provider (deferred)
+                        self.config
+                            .models_cache
+                            .insert(provider.id().to_string(), list.clone());
+                        if provider == self.config.provider {
+                            if self.config.model.trim().is_empty() {
+                                self.config.model = list[0].clone();
+                            }
+                            self.config.models = list.clone();
+                            self.record.model = self.config.model.clone();
                         }
-                        self.config.models = list.clone();
                         let _ = self.config.save_to(&self.config_file);
-                        self.record.model = self.config.model.clone();
                         self.status = format!("{} model diambil", list.len());
                     }
                     Ok(_) => {
@@ -921,7 +946,7 @@ impl App {
                         );
                     }
                     Err(e) => {
-                        if self.config.provider == Provider::NineRouter {
+                        if provider == Provider::NineRouter {
                             self.push(
                                 "sweeper",
                                 format!("9router tidak tersedia: {e}. Mencoba OpenRouter model gratis…"),

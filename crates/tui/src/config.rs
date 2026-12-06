@@ -16,8 +16,12 @@ pub struct Config {
     pub model: String,
     /// Kosong berarti bawaan provider.
     pub base_url: String,
-    /// Daftar model cadangan yang sudah pernah diambil.
+    /// Daftar model cadangan yang sudah pernah diambil (provider aktif).
     pub models: Vec<String>,
+    /// Cache daftar model per provider (id provider -> daftar model), supaya pengambilan
+    /// bisa ditunda (deferred) dan tidak perlu diulang tiap ganti provider.
+    #[serde(default)]
+    pub models_cache: std::collections::BTreeMap<String, Vec<String>>,
     /// Folder proyek; kosong berarti folder kerja saat ini.
     pub root: String,
 }
@@ -30,6 +34,7 @@ impl Default for Config {
             model: String::new(),
             base_url: String::new(),
             models: vec![],
+            models_cache: std::collections::BTreeMap::new(),
             root: String::new(),
         }
     }
@@ -49,6 +54,9 @@ pub fn key_env(provider: Provider) -> &'static str {
         Provider::NineRouter => "SWEEPER_NINEROUTER_KEY",
         Provider::Ollama => "SWEEPER_OLLAMA_KEY",
         Provider::LmStudio => "SWEEPER_LMSTUDIO_KEY",
+        Provider::LocalAI => "SWEEPER_LOCALAI_KEY",
+        Provider::Jan => "SWEEPER_JAN_KEY",
+        Provider::Custom => "SWEEPER_CUSTOM_KEY",
     }
 }
 
@@ -114,11 +122,18 @@ impl Config {
     }
 
     /// Model utama diikuti cadangan, sama seperti fallback di aplikasi.
+    /// Jika daftar aktif kosong, pakai cache provider yang sesuai (pengambilan tertunda).
     pub fn models(&self) -> Vec<String> {
         if self.model.trim().is_empty() {
             return vec![];
         }
-        sweeper_core::ai::model_candidates(self.model.trim(), &self.models, true)
+        let cached = self
+            .models_cache
+            .get(self.provider.id())
+            .cloned()
+            .unwrap_or_default();
+        let list = if self.models.is_empty() { cached } else { self.models.clone() };
+        sweeper_core::ai::model_candidates(self.model.trim(), &list, true)
     }
 }
 

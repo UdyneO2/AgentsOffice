@@ -544,6 +544,9 @@ fn TeamView() -> Element {
                                                 "ninerouter" => Some(Provider::NineRouter),
                                                 "ollama" => Some(Provider::Ollama),
                                                 "lmstudio" => Some(Provider::LmStudio),
+                                                "localai" => Some(Provider::LocalAI),
+                                                "jan" => Some(Provider::Jan),
+                                                "custom" => Some(Provider::Custom),
                                                 _ => None,
                                             };
                                             st.agents.with_mut(|l| if let Some(x) = l.iter_mut().find(|x| x.id == id) { x.provider = p });

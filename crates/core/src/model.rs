@@ -11,15 +11,21 @@ pub enum Provider {
     NineRouter,
     Ollama,
     LmStudio,
+    LocalAI,
+    Jan,
+    Custom,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 5] = [
+    pub const ALL: [Provider; 8] = [
         Provider::Gemini,
         Provider::OpenRouter,
         Provider::NineRouter,
         Provider::Ollama,
         Provider::LmStudio,
+        Provider::LocalAI,
+        Provider::Jan,
+        Provider::Custom,
     ];
 
     pub fn id(self) -> &'static str {
@@ -29,6 +35,9 @@ impl Provider {
             Provider::NineRouter => "ninerouter",
             Provider::Ollama => "ollama",
             Provider::LmStudio => "lmstudio",
+            Provider::LocalAI => "localai",
+            Provider::Jan => "jan",
+            Provider::Custom => "custom",
         }
     }
 
@@ -39,6 +48,9 @@ impl Provider {
             Provider::NineRouter => "9router",
             Provider::Ollama => "Ollama",
             Provider::LmStudio => "LM Studio",
+            Provider::LocalAI => "LocalAI",
+            Provider::Jan => "Jan",
+            Provider::Custom => "OpenAI-kompatibel (custom)",
         }
     }
 
@@ -49,6 +61,9 @@ impl Provider {
             Provider::NineRouter => "http://localhost:20128/v1",
             Provider::Ollama => "http://localhost:11434/v1",
             Provider::LmStudio => "http://localhost:1234/v1",
+            Provider::LocalAI => "http://localhost:8080/v1",
+            Provider::Jan => "http://localhost:1337/v1",
+            Provider::Custom => "http://localhost:8000/v1",
         }
     }
 
@@ -60,11 +75,19 @@ impl Provider {
             Provider::NineRouter => None,
             Provider::Ollama => None,
             Provider::LmStudio => None,
+            Provider::LocalAI => None,
+            Provider::Jan => None,
+            Provider::Custom => None,
         }
     }
 
     pub fn needs_key(self) -> bool {
-        self != Provider::NineRouter && self != Provider::Ollama && self != Provider::LmStudio
+        self != Provider::NineRouter
+            && self != Provider::Ollama
+            && self != Provider::LmStudio
+            && self != Provider::LocalAI
+            && self != Provider::Jan
+            && self != Provider::Custom
     }
 }
 

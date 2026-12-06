@@ -9,16 +9,26 @@ pub enum Provider {
     Gemini,
     OpenRouter,
     NineRouter,
+    Ollama,
+    LmStudio,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 3] = [Provider::Gemini, Provider::OpenRouter, Provider::NineRouter];
+    pub const ALL: [Provider; 5] = [
+        Provider::Gemini,
+        Provider::OpenRouter,
+        Provider::NineRouter,
+        Provider::Ollama,
+        Provider::LmStudio,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
             Provider::Gemini => "gemini",
             Provider::OpenRouter => "openrouter",
             Provider::NineRouter => "ninerouter",
+            Provider::Ollama => "ollama",
+            Provider::LmStudio => "lmstudio",
         }
     }
 
@@ -27,6 +37,8 @@ impl Provider {
             Provider::Gemini => "Gemini",
             Provider::OpenRouter => "OpenRouter",
             Provider::NineRouter => "9router",
+            Provider::Ollama => "Ollama",
+            Provider::LmStudio => "LM Studio",
         }
     }
 
@@ -35,6 +47,8 @@ impl Provider {
             Provider::Gemini => "https://generativelanguage.googleapis.com/v1beta",
             Provider::OpenRouter => "https://openrouter.ai/api/v1",
             Provider::NineRouter => "http://localhost:20128/v1",
+            Provider::Ollama => "http://localhost:11434/v1",
+            Provider::LmStudio => "http://localhost:1234/v1",
         }
     }
 
@@ -44,11 +58,13 @@ impl Provider {
             Provider::Gemini => Some("https://aistudio.google.com/apikey"),
             Provider::OpenRouter => Some("https://openrouter.ai/keys"),
             Provider::NineRouter => None,
+            Provider::Ollama => None,
+            Provider::LmStudio => None,
         }
     }
 
     pub fn needs_key(self) -> bool {
-        self != Provider::NineRouter
+        self != Provider::NineRouter && self != Provider::Ollama && self != Provider::LmStudio
     }
 }
 

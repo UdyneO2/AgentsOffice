@@ -47,6 +47,8 @@ pub fn key_env(provider: Provider) -> &'static str {
         Provider::Gemini => "SWEEPER_GEMINI_KEY",
         Provider::OpenRouter => "SWEEPER_OPENROUTER_KEY",
         Provider::NineRouter => "SWEEPER_NINEROUTER_KEY",
+        Provider::Ollama => "SWEEPER_OLLAMA_KEY",
+        Provider::LmStudio => "SWEEPER_LMSTUDIO_KEY",
     }
 }
 

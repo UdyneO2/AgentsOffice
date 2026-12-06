@@ -1146,7 +1146,7 @@ mod tests {
         a.command("/setup");
         assert_eq!(a.setup.as_ref().unwrap().provider, Provider::NineRouter);
         a.setup_key(KeyCode::Right);
-        assert_eq!(a.setup.as_ref().unwrap().provider, Provider::Gemini);
+        assert_eq!(a.setup.as_ref().unwrap().provider, Provider::Ollama);
         a.setup_key(KeyCode::Left);
         assert_eq!(a.setup.as_ref().unwrap().provider, Provider::NineRouter);
         a.setup_key(KeyCode::Esc);

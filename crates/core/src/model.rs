@@ -332,6 +332,13 @@ pub fn default_team() -> Vec<Agent> {
             "Memberi ide tampilan, struktur, dan pengalaman pengguna",
             "Kamu Designer. Beri usulan tampilan, tata letak, dan alur pengguna yang konkret dan bisa langsung dikerjakan.",
         ),
+        Agent::member(
+            "udyne",
+            "Udyne",
+            "Mode TTS teks: menyuarakan jawaban sebagai teks (tanpa audio)",
+            "Kamu Udyne, agen mode TTS teks. Jawab ringkas dalam Bahasa Indonesia; \
+             tampilkan jawaban sebagai teks yang mudah dibaca (mode TTS). Gunakan LLM lokal bila diminta.",
+        ),
     ]
 }
 

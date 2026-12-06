@@ -61,11 +61,13 @@ Sesi JSON dan laporan Markdown disimpan di ~/.local/share/sweeper/
 fn main() -> io::Result<()> {
     let mut root = String::new();
     let mut command: Option<String> = None;
+    let mut udyne = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "init" | "config" => command = Some(arg),
             "--root" => root = args.next().unwrap_or_default(),
+            "--udyne" => udyne = true,
             "-h" | "--help" => {
                 println!("{HELP}");
                 return Ok(());
@@ -107,7 +109,7 @@ fn main() -> io::Result<()> {
         }
     };
     cfg.root = dir.display().to_string();
-    run(cfg)
+    run(cfg, udyne)
 }
 
 fn init(cfg: &mut config::Config) -> io::Result<()> {
@@ -179,9 +181,12 @@ fn restore_terminal() -> io::Result<()> {
     Ok(())
 }
 
-fn run(cfg: config::Config) -> io::Result<()> {
+fn run(cfg: config::Config, udyne: bool) -> io::Result<()> {
     let mut terminal = setup_terminal()?;
     let mut app = App::new(cfg);
+    if udyne {
+        app.activate_agent("udyne");
+    }
     let result = event_loop(&mut terminal, &mut app);
     let saved = app.finish();
     let restored = restore_terminal();

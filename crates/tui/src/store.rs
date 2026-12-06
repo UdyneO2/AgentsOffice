@@ -44,6 +44,11 @@ pub fn data_dir() -> PathBuf {
     base.join("sweeper")
 }
 
+/// Folder data khusus mode Udyne (TTS teks): `~/.local/share/sweeper/udyne`.
+pub fn udyne_data_dir() -> PathBuf {
+    data_dir().join("udyne")
+}
+
 /// Detik epoch sekarang; 0 bila jam perangkat sebelum 1970.
 pub fn now() -> u64 {
     SystemTime::now()

@@ -507,6 +507,17 @@ impl App {
         self.fetch_models_for(self.config.provider);
     }
 
+    /// Mengaktifkan agen tertentu (mis. mode Udyne) dan folder data khususnya.
+    pub fn activate_agent(&mut self, id: &str) {
+        if let Some(agent) = self.agents.iter().find(|a| a.id.eq_ignore_ascii_case(id)).cloned() {
+            self.agent = agent;
+            self.record.agent = self.agent.name.clone();
+            if id.eq_ignore_ascii_case("udyne") {
+                self.data = crate::store::udyne_data_dir();
+            }
+        }
+    }
+
     pub fn auto_recommend(&mut self) {
         const PROMPTS: [&str; 4] = [
             "Brainstorm 3 pendekatan untuk masalah ini, bandingkan, dan rekomendasikan yang terbaik.",

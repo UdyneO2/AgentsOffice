@@ -177,8 +177,7 @@ fn draw_transcript(f: &mut Frame, app: &App, area: Rect) {
         .border_style(Style::default().fg(BORDER))
         .title(Span::styled(title, Style::default().fg(MUTED)))
         .style(Style::default().bg(BG));
-    // u16::MAX dipakai sebagai sentinel "gulir ke bawah". Hitung offset yang aman
-    // agar tidak overflow (area.height + scroll) dan tidak melewati isi.
+    // Gulir ke bawah aman tanpa overflow.
     let inner_width = area.width.saturating_sub(2).max(1);
     let total_lines = Paragraph::new(Text::from(lines.clone()))
         .block(block.clone())

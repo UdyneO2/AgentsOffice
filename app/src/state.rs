@@ -188,7 +188,7 @@ impl AppState {
         store::save_chats(&self.chats.peek());
     }
 
-    /// Phase 1: Leader menjawab sendiri.
+    /// Phase 1: Sweeper menjawab sendiri.
     pub async fn send(mut self, text: String) {
         let text = text.trim().to_string();
         if text.is_empty() || self.precheck().is_some() {

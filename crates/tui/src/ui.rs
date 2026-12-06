@@ -172,16 +172,27 @@ fn draw_transcript(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::from(""));
     }
     let title = format!(" Sweeper — Mode Code — {} ", app.config.root);
-    let paragraph = Paragraph::new(Text::from(lines))
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(BORDER))
-                .title(Span::styled(title, Style::default().fg(MUTED)))
-                .style(Style::default().bg(BG)),
-        )
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(BORDER))
+        .title(Span::styled(title, Style::default().fg(MUTED)))
+        .style(Style::default().bg(BG));
+    // u16::MAX dipakai sebagai sentinel "gulir ke bawah". Hitung offset yang aman
+    // agar tidak overflow (area.height + scroll) dan tidak melewati isi.
+    let inner_width = area.width.saturating_sub(2).max(1);
+    let total_lines = Paragraph::new(Text::from(lines.clone()))
+        .block(block.clone())
         .wrap(Wrap { trim: false })
-        .scroll((app.scroll, 0))
+        .line_count(inner_width);
+    let scroll_y = if app.scroll == u16::MAX {
+        total_lines.saturating_sub(area.height as usize) as u16
+    } else {
+        app.scroll.min(total_lines.saturating_sub(1) as u16)
+    };
+    let paragraph = Paragraph::new(Text::from(lines))
+        .block(block)
+        .wrap(Wrap { trim: false })
+        .scroll((scroll_y, 0))
         .style(Style::default().bg(BG).fg(TEXT));
     f.render_widget(paragraph, area);
 }

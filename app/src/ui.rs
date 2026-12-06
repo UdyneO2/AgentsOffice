@@ -76,7 +76,7 @@ fn Sidebar() -> Element {
     chats.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     rsx! {
         aside { class: if open { "sidebar open" } else { "sidebar" },
-            div { class: "brand", "Sweeper" }
+            div { class: "brand", "🦊 Sweeper" }
             button { class: "btn primary wide", onclick: move |_| st.new_chat(), "+ Chat baru" }
             nav {
                 NavItem { icon: "💬", label: "Chat", target: Page::Chat }
@@ -128,7 +128,7 @@ fn Bubble(msg: Message) -> Element {
         Role::Plan => rsx! {
             div { class: "row",
                 div { class: "bubble plan",
-                    div { class: "who", "📋 Rencana kerja Leader" }
+                    div { class: "who", "📋 Rencana kerja Sweeper" }
                     div { class: "text", "{msg.text}" }
                 }
             }
@@ -216,9 +216,9 @@ fn ChatView() -> Element {
             div { class: "msgs", id: "msgs",
                 if empty && !busy {
                     div { class: "hero",
-                        div { class: "hero-ic", "🏢" }
+                        div { class: "hero-ic", "🦊" }
                         h2 { "Halo, ini kantor Sweeper" }
-                        p { class: "muted", "Tanyakan apa saja. Leader menjawab langsung atau membagi tugas ke tim." }
+                        p { class: "muted", "Tanyakan apa saja. Sweeper menjawab langsung atau membagi tugas ke tim." }
                         if let Some(why) = unready {
                             p { class: "muted small", "{why}" }
                             button { class: "btn", onclick: move |_| st.goto(Page::Settings), "Buka Pengaturan" }
@@ -506,7 +506,7 @@ fn TeamView() -> Element {
                                         }
                                     },
                                 }
-                                label { "Job (dibaca Leader saat membagi tugas)" }
+                                label { "Job (dibaca Sweeper saat membagi tugas)" }
                                 input {
                                     value: "{a.role}",
                                     oninput: {
@@ -632,7 +632,7 @@ fn TeamView() -> Element {
                 }
             }
             button { class: "btn wide", onclick: add, "+ Tambah agen" }
-            p { class: "muted small", "Leader membaca kolom Job untuk memutuskan siapa mengerjakan apa." }
+            p { class: "muted small", "Sweeper membaca kolom Job untuk memutuskan siapa mengerjakan apa." }
         }
     }
 }
@@ -689,7 +689,7 @@ fn ReportsView() -> Element {
                 }
             } else if reports.is_empty() {
                 div { class: "card",
-                    p { class: "muted", "Belum ada laporan. Laporan dibuat saat Leader membagi tugas ke tim." }
+                    p { class: "muted", "Belum ada laporan. Laporan dibuat saat Sweeper membagi tugas ke tim." }
                 }
             } else {
                 for r in reports {

@@ -3,7 +3,7 @@
   --card: #ffffff;
   --text: #111111;
   --muted: #5c5c63;
-  --accent: #007aff;
+  --accent: #e8732a;
   --line: #d8d8de;
   --code: #ececf1;
 }
@@ -14,7 +14,7 @@
     --card: #1c1c1e;
     --text: #f2f2f7;
     --muted: #a1a1a8;
-    --accent: #0a84ff;
+    --accent: #f08a3c;
     --line: #38383a;
     --code: #2c2c2e;
   }
@@ -109,6 +109,12 @@ th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line
 }
 
 .button.secondary { background: var(--code); color: var(--text); }
+header.site h1 { letter-spacing: -0.01em; }
+section.card { border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
+nav.site a { padding: 4px 0; }
+a:focus-visible, .button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card { border: 1px solid var(--line); }
+a:focus-visible, .button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .drop {
   border: 2px dashed var(--line);

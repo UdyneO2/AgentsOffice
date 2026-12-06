@@ -133,11 +133,11 @@ pub struct Chat {
 pub enum Role {
     /// Pertanyaan pengguna.
     User,
-    /// Jawaban akhir Leader.
+    /// Jawaban akhir Sweeper.
     Final,
     /// Output satu agen.
     Step,
-    /// Rencana kerja Leader.
+    /// Rencana kerja Sweeper.
     Plan,
     /// Penanda serah-terima antar agen.
     Handoff,
@@ -173,7 +173,7 @@ impl Turn {
     }
 }
 
-/// Riwayat percakapan untuk dikirim ke model: hanya pertanyaan pengguna dan jawaban akhir Leader.
+/// Riwayat percakapan untuk dikirim ke model: hanya pertanyaan pengguna dan jawaban akhir Sweeper.
 pub fn turns_from_messages(messages: &[Message]) -> Vec<Turn> {
     messages
         .iter()
@@ -189,7 +189,7 @@ pub fn turns_from_messages(messages: &[Message]) -> Vec<Turn> {
 pub struct Agent {
     pub id: String,
     pub name: String,
-    /// Job singkat, dibaca Leader saat membuat rencana.
+    /// Job singkat, dibaca Sweeper saat membuat rencana.
     pub role: String,
     pub prompt: String,
     pub is_leader: bool,
@@ -223,7 +223,7 @@ impl Agent {
             id: "sweeper".into(),
             name: "Sweeper".into(),
             role: "Memimpin tim, membagi tugas, merangkum hasil".into(),
-            prompt: "Kamu adalah Leader di kantor AI bernama Sweeper. Pahami kebutuhan pengguna, \
+            prompt: "Kamu adalah Sweeper, pemimpin kantor AI bernama Sweeper. Pahami kebutuhan pengguna, \
                      lalu jawab dengan jelas dan ringkas dalam Bahasa Indonesia. \
                      Jika permintaan kurang jelas, ajukan satu pertanyaan klarifikasi."
                 .into(),
@@ -264,7 +264,7 @@ impl Agent {
     }
 }
 
-/// Tim bawaan: Leader dan empat anggota.
+/// Tim bawaan: Sweeper dan empat anggota.
 pub fn default_team() -> Vec<Agent> {
     vec![
         Agent::leader(),

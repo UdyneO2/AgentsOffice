@@ -2,6 +2,7 @@
 //! (OpenRouter, 9router). Transport HTTP disuntikkan lewat [`HttpClient`] agar mudah diuji.
 
 use crate::model::{Provider, Turn, TurnRole};
+use crate::tools::{ToolCall, ToolSpec};
 use serde_json::{json, Value};
 use std::fmt;
 
@@ -173,6 +174,201 @@ pub fn parse_chat_response(provider: Provider, body: &str, model: &str) -> Resul
         Some(t) if !t.trim().is_empty() => Ok(t),
         _ => Err(AiError::Empty(model.to_string())),
     }
+}
+
+/// Satu giliran percakapan yang membawa panggilan tool.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChatTurn {
+    User(String),
+    Assistant { text: String, calls: Vec<ToolCall> },
+    Tool { call_id: String, name: String, output: String },
+}
+
+/// Balasan model: teks bebas dan/atau daftar panggilan tool.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssistantReply {
+    pub text: String,
+    pub calls: Vec<ToolCall>,
+}
+
+fn gemini_args(call: &ToolCall) -> Value {
+    if call.arguments.is_object() {
+        call.arguments.clone()
+    } else {
+        json!({})
+    }
+}
+
+/// Request chat yang menyertakan deklarasi tool. Daftar `tools` kosong berarti
+/// mode fallback: tidak ada field `tools` di body.
+pub fn build_tool_chat_request(
+    b: &Backend<'_>,
+    model: &str,
+    system: &str,
+    turns: &[ChatTurn],
+    tools: &[ToolSpec],
+) -> HttpRequest {
+    let base = root(b.base_url);
+    if b.provider == Provider::Gemini {
+        let contents: Vec<Value> = turns
+            .iter()
+            .map(|t| match t {
+                ChatTurn::User(text) => json!({"role": "user", "parts": [{"text": text}]}),
+                ChatTurn::Assistant { text, calls } => {
+                    let mut parts: Vec<Value> = vec![];
+                    if !text.trim().is_empty() {
+                        parts.push(json!({"text": text}));
+                    }
+                    for c in calls {
+                        parts.push(json!({"functionCall": {"name": c.name, "args": gemini_args(c)}}));
+                    }
+                    json!({"role": "model", "parts": parts})
+                }
+                ChatTurn::Tool { name, output, .. } => json!({
+                    "role": "user",
+                    "parts": [{"functionResponse": {"name": name, "response": {"output": output}}}]
+                }),
+            })
+            .collect();
+        let mut body = json!({
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": contents,
+        });
+        if !tools.is_empty() {
+            let decls: Vec<Value> = tools
+                .iter()
+                .map(|t| {
+                    json!({"name": t.name, "description": t.description, "parameters": t.parameters})
+                })
+                .collect();
+            body["tools"] = json!([{"functionDeclarations": decls}]);
+        }
+        HttpRequest {
+            method: Method::Post,
+            url: format!("{base}/models/{model}:generateContent?key={}", pct(b.api_key.trim())),
+            headers: json_headers(b),
+            body: Some(body.to_string()),
+        }
+    } else {
+        let mut messages = vec![json!({"role": "system", "content": system})];
+        for t in turns {
+            match t {
+                ChatTurn::User(text) => messages.push(json!({"role": "user", "content": text})),
+                ChatTurn::Assistant { text, calls } => {
+                    if calls.is_empty() {
+                        messages.push(json!({"role": "assistant", "content": text}));
+                    } else {
+                        let list: Vec<Value> = calls
+                            .iter()
+                            .map(|c| {
+                                json!({
+                                    "id": c.id,
+                                    "type": "function",
+                                    "function": {"name": c.name, "arguments": c.arguments.to_string()}
+                                })
+                            })
+                            .collect();
+                        messages.push(json!({"role": "assistant", "content": text, "tool_calls": list}));
+                    }
+                }
+                ChatTurn::Tool { call_id, output, .. } => {
+                    messages.push(json!({"role": "tool", "tool_call_id": call_id, "content": output}))
+                }
+            }
+        }
+        let mut body = json!({"model": model, "messages": messages});
+        if !tools.is_empty() {
+            let list: Vec<Value> = tools
+                .iter()
+                .map(|t| {
+                    json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}})
+                })
+                .collect();
+            body["tools"] = json!(list);
+        }
+        HttpRequest {
+            method: Method::Post,
+            url: format!("{base}/chat/completions"),
+            headers: json_headers(b),
+            body: Some(body.to_string()),
+        }
+    }
+}
+
+fn parse_openai_args(raw: Value) -> (Value, Option<String>) {
+    match raw {
+        Value::String(s) if s.trim().is_empty() => (json!({}), None),
+        Value::String(s) => match serde_json::from_str::<Value>(&s) {
+            Ok(v) if v.is_object() => (v, None),
+            Ok(_) => (json!({}), Some("argumen bukan objek JSON".to_string())),
+            Err(e) => (json!({}), Some(format!("argumen tidak terbaca: {e}"))),
+        },
+        v if v.is_object() => (v, None),
+        v if v.is_null() => (json!({}), None),
+        _ => (json!({}), Some("argumen bukan objek JSON".to_string())),
+    }
+}
+
+/// Membaca balasan yang mungkin berisi teks, panggilan tool, atau keduanya.
+pub fn parse_tool_response(provider: Provider, body: &str, model: &str) -> Result<AssistantReply, AiError> {
+    let v: Value = serde_json::from_str(body).map_err(|e| AiError::Parse(e.to_string()))?;
+    let mut text = String::new();
+    let mut calls: Vec<ToolCall> = vec![];
+    if provider == Provider::Gemini {
+        if let Some(parts) = v.pointer("/candidates/0/content/parts").and_then(Value::as_array) {
+            for (i, p) in parts.iter().enumerate() {
+                if let Some(t) = p.get("text").and_then(Value::as_str) {
+                    text.push_str(t);
+                }
+                let Some(fc) = p.get("functionCall") else { continue };
+                let Some(name) = fc.get("name").and_then(Value::as_str) else { continue };
+                let args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
+                let (arguments, arg_error) = parse_openai_args(args);
+                calls.push(ToolCall {
+                    id: format!("gem-{i}"),
+                    name: name.to_string(),
+                    arguments,
+                    arg_error,
+                });
+            }
+        }
+    } else {
+        if let Some(t) = v.pointer("/choices/0/message/content").and_then(Value::as_str) {
+            text.push_str(t);
+        }
+        if let Some(list) = v.pointer("/choices/0/message/tool_calls").and_then(Value::as_array) {
+            for (i, tc) in list.iter().enumerate() {
+                let Some(name) = tc.pointer("/function/name").and_then(Value::as_str) else { continue };
+                let id = tc
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("oai-{i}"));
+                let raw = tc.pointer("/function/arguments").cloned().unwrap_or(Value::Null);
+                let (arguments, arg_error) = parse_openai_args(raw);
+                calls.push(ToolCall { id, name: name.to_string(), arguments, arg_error });
+            }
+        }
+    }
+    if text.trim().is_empty() && calls.is_empty() {
+        return Err(AiError::Empty(model.to_string()));
+    }
+    Ok(AssistantReply { text, calls })
+}
+
+pub async fn chat_tools<C: HttpClient>(
+    client: &C,
+    b: &Backend<'_>,
+    model: &str,
+    system: &str,
+    turns: &[ChatTurn],
+    tools: &[ToolSpec],
+) -> Result<AssistantReply, AiError> {
+    let resp = client.send(build_tool_chat_request(b, model, system, turns, tools)).await?;
+    if !resp.is_success() {
+        return Err(AiError::Http { code: resp.status, message: error_text(resp.status, &resp.body) });
+    }
+    parse_tool_response(b.provider, &resp.body, model)
 }
 
 pub fn build_models_request(b: &Backend<'_>) -> HttpRequest {
@@ -487,5 +683,139 @@ mod tests {
         assert_eq!(model_candidates("p", &cached, true), vec!["p", "a", "b", "c"]);
         assert_eq!(model_candidates("p", &cached, false), vec!["p"]);
         assert_eq!(model_candidates("z", &[], true), vec!["z"]);
+    }
+}
+
+#[cfg(test)]
+mod tool_tests {
+    use super::testing::MockClient;
+    use super::*;
+    use futures::executor::block_on;
+    use serde_json::json;
+
+    fn gemini() -> Backend<'static> {
+        Backend { provider: Provider::Gemini, api_key: "k", base_url: "https://g.test/v1beta" }
+    }
+    fn router() -> Backend<'static> {
+        Backend { provider: Provider::OpenRouter, api_key: "k", base_url: "https://or.test/v1" }
+    }
+    fn call(name: &str, args: Value) -> ToolCall {
+        ToolCall { id: "c1".into(), name: name.into(), arguments: args, arg_error: None }
+    }
+    fn turns() -> Vec<ChatTurn> {
+        vec![
+            ChatTurn::User("baca a.rs".into()),
+            ChatTurn::Assistant { text: String::new(), calls: vec![call("read_file", json!({"path": "a.rs"}))] },
+            ChatTurn::Tool { call_id: "c1".into(), name: "read_file".into(), output: "isi".into() },
+        ]
+    }
+
+    #[test]
+    fn gemini_tool_request_shape() {
+        let r = build_tool_chat_request(&gemini(), "gemini-2.0-flash", "SYS", &turns(), &crate::tools::specs());
+        let v: Value = serde_json::from_str(r.body.as_ref().unwrap()).unwrap();
+        assert_eq!(v["contents"][0]["role"], "user");
+        assert_eq!(v["contents"][1]["role"], "model");
+        assert_eq!(v["contents"][1]["parts"][0]["functionCall"]["name"], "read_file");
+        assert_eq!(v["contents"][1]["parts"][0]["functionCall"]["args"]["path"], "a.rs");
+        assert_eq!(v["contents"][2]["parts"][0]["functionResponse"]["name"], "read_file");
+        assert_eq!(v["contents"][2]["parts"][0]["functionResponse"]["response"]["output"], "isi");
+        let decls = v["tools"][0]["functionDeclarations"].as_array().unwrap();
+        assert_eq!(decls.len(), 8);
+        assert_eq!(decls[0]["name"], "read_file");
+        assert_eq!(decls[0]["parameters"]["type"], "object");
+        assert!(r.url.contains(":generateContent"));
+    }
+
+    #[test]
+    fn openai_tool_request_shape() {
+        let r = build_tool_chat_request(&router(), "m:free", "SYS", &turns(), &crate::tools::specs());
+        let v: Value = serde_json::from_str(r.body.as_ref().unwrap()).unwrap();
+        assert_eq!(v["messages"][0]["role"], "system");
+        assert_eq!(v["messages"][2]["role"], "assistant");
+        assert_eq!(v["messages"][2]["tool_calls"][0]["id"], "c1");
+        assert_eq!(v["messages"][2]["tool_calls"][0]["function"]["name"], "read_file");
+        let args = v["messages"][2]["tool_calls"][0]["function"]["arguments"].as_str().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(args).unwrap()["path"], "a.rs");
+        assert_eq!(v["messages"][3]["role"], "tool");
+        assert_eq!(v["messages"][3]["tool_call_id"], "c1");
+        assert_eq!(v["messages"][3]["content"], "isi");
+        assert_eq!(v["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(v["tools"][0]["type"], "function");
+    }
+
+    #[test]
+    fn empty_specs_omit_tools_field() {
+        for (b, model) in [(gemini(), "g"), (router(), "m")] {
+            let r = build_tool_chat_request(&b, model, "SYS", &[ChatTurn::User("halo".into())], &[]);
+            let v: Value = serde_json::from_str(r.body.as_ref().unwrap()).unwrap();
+            assert!(v.get("tools").is_none());
+        }
+    }
+
+    #[test]
+    fn parses_gemini_text_and_function_call() {
+        let body = json!({
+            "candidates": [{"content": {"parts": [
+                {"text": "Saya baca dulu.\n"},
+                {"functionCall": {"name": "read_file", "args": {"path": "a.rs"}}}
+            ]}}]
+        })
+        .to_string();
+        let r = parse_tool_response(Provider::Gemini, &body, "g").unwrap();
+        assert_eq!(r.text, "Saya baca dulu.\n");
+        assert_eq!(r.calls.len(), 1);
+        assert_eq!(r.calls[0].name, "read_file");
+        assert_eq!(r.calls[0].arg_str("path"), Some("a.rs"));
+        assert_eq!(r.calls[0].arg_error, None);
+        assert!(!r.calls[0].id.is_empty());
+    }
+
+    #[test]
+    fn parses_openai_tool_calls_and_bad_arguments() {
+        let body = json!({"choices": [{"message": {
+            "content": "sebentar",
+            "tool_calls": [
+                {"id": "x1", "type": "function", "function": {"name": "run_command", "arguments": "{\"command\":\"ls\"}"}},
+                {"id": "x2", "type": "function", "function": {"name": "read_file", "arguments": "{rusak"}}
+            ]
+        }}]})
+        .to_string();
+        let r = parse_tool_response(Provider::OpenRouter, &body, "m").unwrap();
+        assert_eq!(r.text, "sebentar");
+        assert_eq!(r.calls.len(), 2);
+        assert_eq!(r.calls[0].id, "x1");
+        assert_eq!(r.calls[0].arg_str("command"), Some("ls"));
+        assert_eq!(r.calls[0].arg_error, None);
+        assert!(r.calls[1].arg_error.is_some());
+        assert_eq!(r.calls[1].arguments, json!({}));
+    }
+
+    #[test]
+    fn empty_reply_is_an_error_but_calls_alone_are_fine() {
+        let empty = json!({"choices": [{"message": {"content": "  "}}]}).to_string();
+        assert_eq!(parse_tool_response(Provider::OpenRouter, &empty, "m"), Err(AiError::Empty("m".into())));
+        let calls_only = json!({"choices": [{"message": {
+            "content": null,
+            "tool_calls": [{"id": "a", "function": {"name": "list_files", "arguments": "{}"}}]
+        }}]})
+        .to_string();
+        let r = parse_tool_response(Provider::OpenRouter, &calls_only, "m").unwrap();
+        assert!(r.text.is_empty());
+        assert_eq!(r.calls.len(), 1);
+    }
+
+    #[test]
+    fn chat_tools_reports_http_errors_and_success() {
+        let ok = MockClient::new(vec![MockClient::ok(
+            &json!({"choices": [{"message": {"content": "halo"}}]}).to_string(),
+        )]);
+        let reply = block_on(chat_tools(&ok, &router(), "m", "SYS", &[ChatTurn::User("hai".into())], &[])).unwrap();
+        assert_eq!(reply.text, "halo");
+
+        let bad = MockClient::new(vec![MockClient::status(400, r#"{"error":{"message":"no tools"}}"#)]);
+        let err = block_on(chat_tools(&bad, &router(), "m", "SYS", &[ChatTurn::User("hai".into())], &crate::tools::specs()))
+            .unwrap_err();
+        assert!(matches!(err, AiError::Http { code: 400, .. }));
     }
 }

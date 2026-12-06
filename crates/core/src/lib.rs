@@ -5,6 +5,8 @@ pub mod markdown;
 pub mod model;
 pub mod orchestrator;
 pub mod presence;
+pub mod tool_loop;
+pub mod tools;
 pub mod update;
 
 #[cfg(feature = "reqwest-client")]

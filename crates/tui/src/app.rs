@@ -241,8 +241,7 @@ impl App {
         };
         app.messages.push(Message {
             who: "sweeper",
-            text: "Mode Code. Ketik pesan lalu Enter. Perubahan berkas dan perintah shell \
-                   akan dikonfirmasi. /help untuk daftar perintah."
+            text: "  /\\_/\\  \n ( o.o )  Sweeper Mode Code. Ketik pesan lalu Enter.\n  > ^ <   Perubahan berkas dan perintah shell akan dikonfirmasi. /help untuk daftar perintah."
                 .to_string(),
         });
         app.note_problem();
@@ -1043,7 +1042,7 @@ mod tests {
     fn agent_command_switches_active_agent() {
         let mut a = app();
         a.data = temp_data("agent");
-        assert_eq!(a.agent.id, "leader");
+        assert_eq!(a.agent.id, "sweeper");
         a.command("/agent writer");
         assert_eq!(a.agent.id, "writer");
         assert_eq!(a.record.agent, "Writer");
@@ -1067,7 +1066,7 @@ mod tests {
     fn system_prompt_follows_active_agent() {
         let mut a = app();
         a.data = temp_data("prompt");
-        assert!(a.system_prompt().contains("Leader"));
+        assert!(a.system_prompt().contains("Sweeper"));
         a.command("/agent reviewer");
         let prompt = a.system_prompt();
         assert!(prompt.contains("Reviewer"));

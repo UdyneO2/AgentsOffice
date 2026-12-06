@@ -220,8 +220,8 @@ fn default_end() -> u16 {
 impl Agent {
     pub fn leader() -> Agent {
         Agent {
-            id: "leader".into(),
-            name: "Leader".into(),
+            id: "sweeper".into(),
+            name: "Sweeper".into(),
             role: "Memimpin tim, membagi tugas, merangkum hasil".into(),
             prompt: "Kamu adalah Leader di kantor AI bernama Sweeper. Pahami kebutuhan pengguna, \
                      lalu jawab dengan jelas dan ringkas dalam Bahasa Indonesia. \

@@ -1,5 +1,5 @@
-//! Alur kerja tim: Leader membuat rencana, agen bekerja berurutan, hasil diserahkan
-//! ke agen berikutnya, lalu Leader merangkum dan laporan disusun.
+//! Alur kerja tim: Sweeper membuat rencana, agen bekerja berurutan, hasil diserahkan
+//! ke agen berikutnya, lalu Sweeper merangkum dan laporan disusun.
 
 use crate::ai::{chat_with_fallback, AiError, Backend, HttpClient};
 use crate::model::{Agent, Turn};
@@ -36,12 +36,12 @@ pub fn plan_system_prompt(team: &[Agent], max_steps: usize) -> String {
     let members: Vec<String> =
         team.iter().filter(|a| !a.is_leader).map(|a| format!("- {}: {}", a.name, a.role)).collect();
     format!(
-        "Kamu adalah Leader tim AI. Anggota tim:\n{}\n\n\
+        "Kamu adalah Sweeper tim AI. Anggota tim:\n{}\n\n\
          Putuskan apakah pertanyaan bisa dijawab langsung atau perlu didelegasikan. \
          Balas HANYA dengan satu objek JSON tanpa teks lain:\n\
          {{\"direct\": \"jawaban langsung, atau string kosong bila perlu delegasi\", \
          \"steps\": [{{\"agent\": \"nama anggota\", \"task\": \"tugas spesifik\"}}]}}\n\
-         Aturan: maksimal {max_steps} langkah, urut sesuai alur kerja, hanya pakai anggota di daftar (bukan Leader). \
+         Aturan: maksimal {max_steps} langkah, urut sesuai alur kerja, hanya pakai anggota di daftar (bukan Sweeper). \
          Pertanyaan sederhana dijawab langsung lewat \"direct\" dengan \"steps\" kosong.",
         members.join("\n")
     )
@@ -52,7 +52,7 @@ fn find_agent<'a>(team: &'a [Agent], name: &str) -> Option<&'a Agent> {
     team.iter().find(|a| !a.is_leader && (a.name.to_lowercase() == n || a.id.to_lowercase() == n))
 }
 
-/// Membaca balasan Leader. Balasan yang bukan JSON dianggap jawaban langsung.
+/// Membaca balasan Sweeper. Balasan yang bukan JSON dianggap jawaban langsung.
 pub fn parse_plan(text: &str, team: &[Agent], max_steps: usize) -> Plan {
     let raw = text.trim();
     let parsed = match (raw.find('{'), raw.rfind('}')) {
@@ -100,7 +100,7 @@ pub fn build_report(question: &str, sections: &[(String, String)], skipped: &[(S
         }
         out.push('\n');
     }
-    out.push_str(&format!("## Ringkasan Leader\n\n{}\n", summary.trim()));
+    out.push_str(&format!("## Ringkasan Sweeper\n\n{}\n", summary.trim()));
     out
 }
 
@@ -270,7 +270,7 @@ mod tests {
     fn parse_plan_variants() {
         let team = default_team();
         let json = "```json\n{\"direct\":\"\",\"steps\":[{\"agent\":\"researcher\",\"task\":\"cari\"},\
-                    {\"agent\":\"Leader\",\"task\":\"x\"},{\"agent\":\"Hantu\",\"task\":\"y\"},\
+                    {\"agent\":\"Sweeper\",\"task\":\"x\"},{\"agent\":\"Hantu\",\"task\":\"y\"},\
                     {\"agent\":\"Writer\",\"task\":\"tulis\"}]}\n```";
         assert_eq!(
             parse_plan(json, &team, 6),
@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn plan_prompt_lists_members_not_leader() {
         let p = plan_system_prompt(&default_team(), 4);
-        assert!(p.contains("- Writer:") && !p.contains("- Leader:") && p.contains("maksimal 4"));
+        assert!(p.contains("- Writer:") && !p.contains("- Sweeper:") && p.contains("maksimal 4"));
     }
 
     #[test]
@@ -296,7 +296,7 @@ mod tests {
         let c = MockClient::new(vec![reply(r#"{"direct":"Jawab singkat","steps":[]}"#)]);
         let (res, ev) = go(&c, 6);
         assert!(res.is_ok());
-        assert_eq!(ev, vec![Event::Working("Leader".into()), Event::Final("Jawab singkat".into())]);
+        assert_eq!(ev, vec![Event::Working("Sweeper".into()), Event::Final("Jawab singkat".into())]);
         assert_eq!(c.seen.borrow().len(), 1);
     }
 
@@ -330,7 +330,7 @@ mod tests {
         assert!(second.contains("data ditemukan") && second.contains("tulis draf"));
         let Event::Report { title, body } = ev.last().unwrap() else { panic!() };
         assert!(title.starts_with("Buat rencana"));
-        assert!(body.contains("## Researcher") && body.contains("draf selesai") && body.contains("## Ringkasan Leader"));
+        assert!(body.contains("## Researcher") && body.contains("draf selesai") && body.contains("## Ringkasan Sweeper"));
         assert_eq!(c.seen.borrow().len(), 4);
     }
 
@@ -365,7 +365,7 @@ mod tests {
         let c = MockClient::new(vec![MockClient::status(429, "{}"), ]);
         let (res, ev) = go(&c, 6);
         assert!(res.is_err());
-        assert_eq!(ev, vec![Event::Working("Leader".into())]);
+        assert_eq!(ev, vec![Event::Working("Sweeper".into())]);
     }
 
     #[test]

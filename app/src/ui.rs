@@ -185,7 +185,7 @@ fn ChatView() -> Element {
         .working
         .read()
         .clone()
-        .unwrap_or_else(|| "Leader".to_string());
+        .unwrap_or_else(|| "Sweeper".to_string());
     let err = st.error.read().clone();
     let unready = st.precheck();
     let empty = msgs.is_empty();

@@ -18,6 +18,9 @@ const MUTED: Color = Color::Rgb(128, 128, 128);
 const ACCENT: Color = Color::Rgb(250, 178, 131);
 const ERROR: Color = Color::Rgb(224, 108, 117);
 const BORDER: Color = Color::Rgb(72, 72, 72);
+/// Aksen rubah untuk maskot Sweeper.
+const FOX: Color = Color::Rgb(250, 140, 60);
+const FOX_ART: [&str; 3] = ["  /\\_/\\  ", " ( o.o ) ", "  > ^ <  "];
 
 /// Tombol di bawah layar: bisa diketuk (mouse/touch Termux) atau diketik.
 pub const HINTS: [&str; 3] = ["/model", "/api", "/help"];
@@ -27,23 +30,40 @@ pub const SETUP_CANCEL: usize = 5;
 
 pub fn draw(f: &mut Frame, app: &App) {
     let area = f.area();
+    if area.width < 40 || area.height < 12 {
+        draw_too_small(f, area);
+        return;
+    }
     if let Some(ask) = &app.ask {
         draw_ask(f, app, ask, area);
         return;
     }
     let chunks = rows(area);
-    draw_transcript(f, app, chunks[0]);
-    draw_status(f, app, chunks[1]);
+    draw_header(f, app, chunks[0]);
+    draw_transcript(f, app, chunks[1]);
+    draw_status(f, app, chunks[2]);
     draw_hints(f, area);
-    draw_input(f, app, chunks[3]);
+    draw_input(f, app, chunks[4]);
     if let Some(setup) = &app.setup {
         draw_setup(f, setup, area);
     }
 }
 
-/// Tata letak vertikal: transkrip, status, tombol ketuk, kotak pesan.
+/// Pesan sopan bila terminal di bawah ukuran minimum.
+fn draw_too_small(f: &mut Frame, area: Rect) {
+    let text = "Terminal terlalu kecil. Minimal 40x12. Perbesar jendela.";
+    f.render_widget(
+        Paragraph::new(text)
+            .style(Style::default().fg(MUTED).bg(BG))
+            .alignment(ratatui::layout::Alignment::Center),
+        area,
+    );
+}
+
+/// Tata letak vertikal: header rubah, transkrip, status, tombol ketuk, kotak pesan.
 fn rows(area: Rect) -> Vec<Rect> {
     Layout::vertical([
+        Constraint::Length(3),
         Constraint::Min(3),
         Constraint::Length(1),
         Constraint::Length(1),
@@ -53,7 +73,68 @@ fn rows(area: Rect) -> Vec<Rect> {
     .to_vec()
 }
 
+/// Header ringkas dengan maskot rubah Sweeper.
+fn draw_header(f: &mut Frame, app: &App, area: Rect) {
+    f.render_widget(
+        Block::default().style(Style::default().bg(PANEL)),
+        area,
+    );
+    let cols = Layout::horizontal([Constraint::Length(10), Constraint::Min(1)])
+        .split(area);
+    for (index, line) in FOX_ART.iter().enumerate() {
+        if index as u16 >= cols[0].height {
+            break;
+        }
+        f.render_widget(
+            Paragraph::new(*line).style(Style::default().fg(FOX).bg(PANEL)),
+            Rect::new(cols[0].x, cols[0].y + index as u16, cols[0].width, 1),
+        );
+    }
+    let model = if app.config.model.trim().is_empty() {
+        "(model belum diisi)".to_string()
+    } else {
+        app.config.model.trim().to_string()
+    };
+    let lines = vec![
+        Line::from(Span::styled(
+            "Sweeper",
+            Style::default().fg(FOX).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            format!("Mode Code · {}", app.config.root),
+            Style::default().fg(MUTED),
+        )),
+        Line::from(Span::styled(
+            format!("{} · {} · {}", app.config.provider.id(), model, app.status),
+            Style::default().fg(MUTED),
+        )),
+    ];
+    f.render_widget(
+        Paragraph::new(Text::from(lines)).style(Style::default().bg(PANEL)),
+        cols[1],
+    );
+}
+
 fn draw_transcript(f: &mut Frame, app: &App, area: Rect) {
+    if app.messages.is_empty() {
+        let mut lines: Vec<Line> = FOX_ART.iter().map(|l| Line::from(Span::styled(*l, Style::default().fg(FOX)))).collect();
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Sweeper siap. Ketik pesan atau /help.",
+            Style::default().fg(MUTED),
+        )));
+        let paragraph = Paragraph::new(Text::from(lines))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(BORDER))
+                    .style(Style::default().bg(BG)),
+            )
+            .alignment(ratatui::layout::Alignment::Center)
+            .style(Style::default().bg(BG).fg(TEXT));
+        f.render_widget(paragraph, area);
+        return;
+    }
     let mut lines: Vec<Line> = vec![];
     for m in &app.messages {
         let (rail, rail_color, text_color, panel_bg) = match m.who {
@@ -136,7 +217,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_hints(f: &mut Frame, area: Rect) {
-    let row = rows(area)[2];
+    let row = rows(area)[3];
     for (rect, label) in hint_rects(area) {
         let line = Line::from(vec![
             Span::styled("[ ", Style::default().fg(MUTED)),
@@ -168,7 +249,7 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
     // Baris label agen/model.
     let label_rect = Rect::new(area.x, area.y + 1, area.width, 1);
     let label = format!(
-        "  Build · {} {}",
+        "  Sweeper · {} {}",
         if app.config.model.trim().is_empty() {
             "(model belum diisi)"
         } else {

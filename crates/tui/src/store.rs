@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn record_saves_json_and_markdown() {
         let dir = temp("record");
-        let mut record = Record::new("/proyek", "Leader", "openrouter", "m:free");
+        let mut record = Record::new("/proyek", "Sweeper", "openrouter", "m:free");
         record.notes.push(Note {
             who: "kamu".into(),
             text: "halo".into(),
@@ -187,7 +187,7 @@ mod tests {
         let md = record.write_report_in(&dir.join("reports")).unwrap();
         let report = fs::read_to_string(&md).unwrap();
         assert!(report.starts_with("# Laporan sesi Sweeper"));
-        assert!(report.contains("- Agen: Leader"));
+        assert!(report.contains("- Agen: Sweeper"));
         assert!(report.contains("- Model: openrouter/m:free"));
         assert!(report.contains("### kamu"));
         assert!(report.contains("hai"));
@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn empty_session_report_is_still_written() {
         let dir = temp("empty");
-        let record = Record::new("/proyek", "Leader", "gemini", "");
+        let record = Record::new("/proyek", "Sweeper", "gemini", "");
         let md = record.write_report_in(&dir.join("reports")).unwrap();
         let report = fs::read_to_string(&md).unwrap();
         assert!(report.contains("- Pesan: 0"));

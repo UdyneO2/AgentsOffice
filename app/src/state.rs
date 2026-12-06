@@ -267,7 +267,7 @@ impl AppState {
                             .enumerate()
                             .map(|(i, s)| format!("{}. {}: {}", i + 1, s.agent, s.task))
                             .collect();
-                        me.push_message(chat_id, Role::Plan, "Leader", list.join("\n"));
+                        me.push_message(chat_id, Role::Plan, "Sweeper", list.join("\n"));
                     }
                     Event::Handoff { from, to } => me.push_message(
                         chat_id,
@@ -301,7 +301,7 @@ impl AppState {
                         &agent,
                         format!("{agent} dilewati: {reason}"),
                     ),
-                    Event::Final(text) => me.push_message(chat_id, Role::Final, "Leader", text),
+                    Event::Final(text) => me.push_message(chat_id, Role::Final, "Sweeper", text),
                     Event::Report { title, body } => {
                         me.push_message(chat_id, Role::Report, &title, body)
                     }

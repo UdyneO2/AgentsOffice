@@ -43,6 +43,8 @@ pub enum UiMsg {
         transcript: Transcript,
     },
     Failed(String),
+    /// Hasil pengambilan daftar model otomatis.
+    Models(Result<Vec<String>, String>),
 }
 
 /// Baris yang bisa disunting di panel setelan.
@@ -173,6 +175,7 @@ pub struct App {
     pub input: String,
     pub input_cursor: usize,
     pub auto_index: usize,
+    pub models_fetching: bool,
     pub status: String,
     pub scroll: u16,
     pub quit: bool,
@@ -228,6 +231,7 @@ impl App {
             input: String::new(),
             input_cursor: 0,
             auto_index: 0,
+            models_fetching: false,
             status: "siap".to_string(),
             scroll: u16::MAX,
             quit: false,
@@ -249,6 +253,30 @@ impl App {
                 .to_string(),
         });
         app.note_problem();
+        if app.config.model.trim().is_empty() {
+            let ui_tx = app.ui_tx.clone();
+            let provider = app.config.provider;
+            let key = app.config.api_key();
+            let base = app.config.base_url();
+            app.models_fetching = true;
+            app.status = "mengambil daftar model…".into();
+            std::thread::spawn(move || {
+                let result = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                    Ok(rt) => {
+                        let client = sweeper_core::http::ReqwestClient::new();
+                        let backend = sweeper_core::ai::Backend {
+                            provider,
+                            api_key: &key,
+                            base_url: &base,
+                        };
+                        rt.block_on(sweeper_core::ai::list_models(&client, &backend, true))
+                            .map_err(|e| e.to_string())
+                    }
+                    Err(e) => Err(format!("runtime gagal: {e}")),
+                };
+                let _ = ui_tx.send(UiMsg::Models(result));
+            });
+        }
         app
     }
 
@@ -438,6 +466,35 @@ impl App {
         starts
     }
 
+    pub fn fetch_models(&mut self) {
+        if self.models_fetching {
+            self.status = "sedang mengambil model…".into();
+            return;
+        }
+        let ui_tx = self.ui_tx.clone();
+        let provider = self.config.provider;
+        let key = self.config.api_key();
+        let base = self.config.base_url();
+        self.models_fetching = true;
+        self.status = "mengambil daftar model…".into();
+        std::thread::spawn(move || {
+            let result = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(rt) => {
+                    let client = sweeper_core::http::ReqwestClient::new();
+                    let backend = sweeper_core::ai::Backend {
+                        provider,
+                        api_key: &key,
+                        base_url: &base,
+                    };
+                    rt.block_on(sweeper_core::ai::list_models(&client, &backend, true))
+                        .map_err(|e| e.to_string())
+                }
+                Err(e) => Err(format!("runtime gagal: {e}")),
+            };
+            let _ = ui_tx.send(UiMsg::Models(result));
+        });
+    }
+
     pub fn auto_recommend(&mut self) {
         const PROMPTS: [&str; 4] = [
             "Brainstorm 3 pendekatan untuk masalah ini, bandingkan, dan rekomendasikan yang terbaik.",
@@ -586,6 +643,7 @@ impl App {
                 self.record = record;
                 self.status = "percakapan dikosongkan".into();
             }
+            "/models" => self.fetch_models(),
             "/auto" => self.auto_recommend(),
             "/quit" => self.quit = true,
             other => {
@@ -848,6 +906,27 @@ impl App {
                     self.busy = false;
                     self.status = "gagal".into();
                     self.push("sweeper", format!("Gagal: {e}"));
+                }
+                UiMsg::Models(result) => {
+                    self.models_fetching = false;
+                    match result {
+                        Ok(list) if !list.is_empty() => {
+                            if self.config.model.trim().is_empty() {
+                                self.config.model = list[0].clone();
+                            }
+                            self.config.models = list.clone();
+                            let _ = self.config.save_to(&self.config_file);
+                            self.record.model = self.config.model.clone();
+                            self.status = format!("{} model diambil", list.len());
+                        }
+                        Ok(_) => {
+                            self.status = "tidak ada model yang cocok".into();
+                        }
+                        Err(e) => {
+                            self.status = format!("gagal mengambil model: {e}");
+                            self.push("sweeper", format!("Gagal mengambil model: {e}"));
+                        }
+                    }
                 }
             }
         }

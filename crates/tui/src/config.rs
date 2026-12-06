@@ -25,7 +25,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            provider: Provider::OpenRouter,
+            provider: Provider::NineRouter,
             api_key: String::new(),
             model: String::new(),
             base_url: String::new(),
@@ -128,13 +128,13 @@ mod tests {
     fn default_config_has_no_secret() {
         let c = Config::default();
         assert!(c.api_key.is_empty());
-        assert_eq!(c.provider, Provider::OpenRouter);
+        assert_eq!(c.provider, Provider::NineRouter);
     }
 
     #[test]
     fn empty_base_url_falls_back_to_provider_default() {
         let mut c = Config::default();
-        assert_eq!(c.base_url(), Provider::OpenRouter.default_base());
+        assert_eq!(c.base_url(), Provider::NineRouter.default_base());
         c.base_url = "http://localhost:20128/v1".into();
         assert_eq!(c.base_url(), "http://localhost:20128/v1");
     }

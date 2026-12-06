@@ -1,3 +1,11 @@
+# Checklist Phase 5
+
+- [x] TUI: panel setelan terpadu `/setup`, tombol ketuk, dan uji render headless
+- [x] TUI: tampilan bergaya opencode (palet near-black, rel kiri, kotak pesan, footer redup)
+- [x] TUI: `/model` tanpa nama membuka panel, `/api [key]` menyimpan key 0600 (disamarkan)
+- [x] TUI: tangkapan mouse — ketuk tombol/baris panel, geser untuk menggulir
+- [ ] Uji di Termux: ketuk tombol, geser transkrip, simpan key lewat panel
+
 # Checklist Phase 1
 
 - [x] Workspace Rust, core dan app
@@ -14,6 +22,13 @@
 - [x] Core: tim bawaan, parse rencana, orchestrator (7 tes mock)
 - [x] App: simpan agen, halaman Tim (edit/tambah/hapus), bubble rencana/serah-terima, tab Laporan, maks langkah
 - [ ] Uji di HP: pertanyaan kompleks memicu delegasi, laporan muncul
+
+# Checklist Phase 4
+
+- [x] Core: `provider`/`model` per agen (kosong = ikut pengaturan global)
+- [x] Core: mode diskusi round-robin, gate presence, sebutan `@nama` sampai 2 putaran (9 tes mock)
+- [x] App: tab Diskusi (roster + status agen), fallback "Lanjut di Chat" bila diskusi gagal, field provider/model per agen di halaman Tim
+- [ ] Uji di HP: diskusi agen beda provider, sebut @nama untuk ronde kedua
 
 # Checklist Phase 3
 

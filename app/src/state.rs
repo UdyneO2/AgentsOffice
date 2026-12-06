@@ -2,16 +2,18 @@
 
 use crate::{platform, store};
 use dioxus::prelude::*;
+use futures_channel::oneshot;
 use sweeper_core::ai::Backend;
+use sweeper_core::discussion;
 use sweeper_core::http::ReqwestClient;
 use sweeper_core::model::{turns_from_messages, Agent, Chat, Message, Provider, Role, Settings};
-use futures_channel::oneshot;
 use sweeper_core::orchestrator::{self, Decision, Event, Gate, Run};
 use sweeper_core::presence::{self, Clock, Status};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Chat,
+    Discussion,
     Team,
     Reports,
     Settings,
@@ -32,6 +34,10 @@ pub struct AppState {
     pub settings: Signal<Settings>,
     pub chats: Signal<Vec<Chat>>,
     pub messages: Signal<Vec<Message>>,
+    /// Isi tab Diskusi (chat_id 0, tidak masuk riwayat Chat).
+    pub discussion: Signal<Vec<Message>>,
+    /// Pertanyaan terakhir yang gagal didiskusikan, untuk tombol "Lanjut di Chat".
+    pub fallback: Signal<Option<String>>,
     pub agents: Signal<Vec<Agent>>,
     pub working: Signal<Option<String>>,
     pub selected_report: Signal<Option<u64>>,
@@ -53,7 +59,10 @@ impl Gate for UiGate {
         let mut st = self.st;
         let (tx, rx) = oneshot::channel();
         st.prompt_tx.with_mut(|t| *t = Some(tx));
-        st.prompt.set(Some(WakePrompt { agent: agent.name.clone(), status }));
+        st.prompt.set(Some(WakePrompt {
+            agent: agent.name.clone(),
+            status,
+        }));
         let d = rx.await.unwrap_or(Decision::Skip);
         st.prompt.set(None);
         d
@@ -125,6 +134,23 @@ impl AppState {
     }
 
     /// Pesan kesalahan bila pengaturan belum lengkap; None bila siap mengirim.
+    /// Pesan kesalahan bila mode diskusi belum bisa jalan; None bila siap.
+    pub fn discussion_precheck(&self) -> Option<String> {
+        if *self.busy.peek() {
+            return Some("Tunggu jawaban sebelumnya selesai.".into());
+        }
+        let s = self.settings.peek();
+        let ready = self.agents.peek().iter().any(|a| {
+            let (p, m) = a.resolved(&s);
+            (!p.needs_key() || !s.api_key(p).trim().is_empty()) && !m.trim().is_empty()
+        });
+        if ready {
+            None
+        } else {
+            Some("Belum ada agen yang siap. Isi API key dan model di Pengaturan.".into())
+        }
+    }
+
     pub fn precheck(&self) -> Option<String> {
         let s = self.settings.peek();
         let p = s.provider;
@@ -144,7 +170,14 @@ impl AppState {
         let id = self.take_id();
         let now = platform::now_ms();
         self.messages.with_mut(|m| {
-            m.push(Message { id, chat_id, role, agent: agent.to_string(), text, created_at: now })
+            m.push(Message {
+                id,
+                chat_id,
+                role,
+                agent: agent.to_string(),
+                text,
+                created_at: now,
+            })
         });
         self.chats.with_mut(|c| {
             if let Some(chat) = c.iter_mut().find(|c| c.id == chat_id) {
@@ -170,7 +203,11 @@ impl AppState {
                 let id = self.take_id();
                 let title: String = text.chars().take(40).collect();
                 self.chats.with_mut(|c| {
-                    c.push(Chat { id, title, updated_at: platform::now_ms() })
+                    c.push(Chat {
+                        id,
+                        title,
+                        updated_at: platform::now_ms(),
+                    })
                 });
                 self.current.set(Some(id));
                 id
@@ -183,44 +220,181 @@ impl AppState {
         let p: Provider = settings.provider;
         let key = settings.api_key(p).to_string();
         let base = settings.base_url(p);
-        let models = sweeper_core::ai::model_candidates(settings.model(p), settings.models(p), settings.fallback);
+        let models = sweeper_core::ai::model_candidates(
+            settings.model(p),
+            settings.models(p),
+            settings.fallback,
+        );
         // Riwayat tanpa pertanyaan yang baru saja ditambahkan.
-        let mut history: Vec<Message> =
-            self.messages.peek().iter().filter(|m| m.chat_id == chat_id).cloned().collect();
+        let mut history: Vec<Message> = self
+            .messages
+            .peek()
+            .iter()
+            .filter(|m| m.chat_id == chat_id)
+            .cloned()
+            .collect();
         history.pop();
         let turns = turns_from_messages(&history);
         let team = self.agents.peek().clone();
 
-        let backend = Backend { provider: p, api_key: &key, base_url: &base };
+        let backend = Backend {
+            provider: p,
+            api_key: &key,
+            base_url: &base,
+        };
         let gate = UiGate { st: self };
         let clock = Clock::from_utc(platform::now_ms(), *self.tz_offset.peek());
-        let job = Run { backend: &backend, models: &models, team: &team, max_steps: settings.steps(), clock, gate: &gate };
+        let job = Run {
+            backend: &backend,
+            models: &models,
+            team: &team,
+            max_steps: settings.steps(),
+            clock,
+            gate: &gate,
+        };
         let mut me = self;
-        let result = orchestrator::run(&ReqwestClient::new(), &job, &text, &turns, &mut |ev| match ev {
-            Event::Working(name) => me.working.set(Some(name)),
-            Event::Plan(steps) => {
-                let list: Vec<String> =
-                    steps.iter().enumerate().map(|(i, s)| format!("{}. {}: {}", i + 1, s.agent, s.task)).collect();
-                me.push_message(chat_id, Role::Plan, "Leader", list.join("\n"));
-            }
-            Event::Handoff { from, to } => me.push_message(chat_id, Role::Handoff, &from, format!("{from} menyerahkan ke {to}")),
-            Event::Step { agent, text } => me.push_message(chat_id, Role::Step, &agent, text),
-            Event::Woke(name) => {
-                let found = me.agents.peek().iter().find(|a| a.name == name).map(|a| a.id.clone());
-                if let Some(id) = found {
-                    me.wake_agent(&id);
-                }
-                me.push_message(chat_id, Role::Handoff, &name, format!("{name} dibangunkan (lembur 1 jam)"));
-            }
-            Event::Skipped { agent, reason } => {
-                me.push_message(chat_id, Role::Handoff, &agent, format!("{agent} dilewati: {reason}"))
-            }
-            Event::Final(text) => me.push_message(chat_id, Role::Final, "Leader", text),
-            Event::Report { title, body } => me.push_message(chat_id, Role::Report, &title, body),
-        })
-        .await;
+        let result =
+            orchestrator::run(
+                &ReqwestClient::new(),
+                &job,
+                &text,
+                &turns,
+                &mut |ev| match ev {
+                    Event::Working(name) => me.working.set(Some(name)),
+                    Event::Plan(steps) => {
+                        let list: Vec<String> = steps
+                            .iter()
+                            .enumerate()
+                            .map(|(i, s)| format!("{}. {}: {}", i + 1, s.agent, s.task))
+                            .collect();
+                        me.push_message(chat_id, Role::Plan, "Leader", list.join("\n"));
+                    }
+                    Event::Handoff { from, to } => me.push_message(
+                        chat_id,
+                        Role::Handoff,
+                        &from,
+                        format!("{from} menyerahkan ke {to}"),
+                    ),
+                    Event::Step { agent, text } => {
+                        me.push_message(chat_id, Role::Step, &agent, text)
+                    }
+                    Event::Woke(name) => {
+                        let found = me
+                            .agents
+                            .peek()
+                            .iter()
+                            .find(|a| a.name == name)
+                            .map(|a| a.id.clone());
+                        if let Some(id) = found {
+                            me.wake_agent(&id);
+                        }
+                        me.push_message(
+                            chat_id,
+                            Role::Handoff,
+                            &name,
+                            format!("{name} dibangunkan (lembur 1 jam)"),
+                        );
+                    }
+                    Event::Skipped { agent, reason } => me.push_message(
+                        chat_id,
+                        Role::Handoff,
+                        &agent,
+                        format!("{agent} dilewati: {reason}"),
+                    ),
+                    Event::Final(text) => me.push_message(chat_id, Role::Final, "Leader", text),
+                    Event::Report { title, body } => {
+                        me.push_message(chat_id, Role::Report, &title, body)
+                    }
+                },
+            )
+            .await;
         if let Err(e) = result {
             self.error.set(Some(e.to_string()));
+        }
+        self.working.set(None);
+        self.prompt.set(None);
+        self.busy.set(false);
+    }
+
+    fn push_discussion(&mut self, role: Role, agent: &str, text: String) {
+        let id = self.take_id();
+        let now = platform::now_ms();
+        self.discussion.with_mut(|d| {
+            d.push(Message {
+                id,
+                chat_id: 0,
+                role,
+                agent: agent.to_string(),
+                text,
+                created_at: now,
+            })
+        });
+        store::save_discussion(&self.discussion.peek());
+    }
+
+    /// Mode Diskusi: semua agen menjawab bergantian, lalu gagal total jatuh ke Chat.
+    pub async fn discuss(mut self, text: String) {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        if let Some(why) = self.discussion_precheck() {
+            self.error.set(Some(why));
+            return;
+        }
+        self.error.set(None);
+        self.fallback.set(None);
+        self.push_discussion(Role::User, "Kamu", text.clone());
+        self.busy.set(true);
+
+        let settings = self.settings.peek().clone();
+        let team = self.agents.peek().clone();
+        let clock = Clock::from_utc(platform::now_ms(), *self.tz_offset.peek());
+        let gate = UiGate { st: self };
+        let mut me = self;
+        let room = discussion::Room {
+            settings: &settings,
+            team: &team,
+            clock,
+            gate: &gate,
+        };
+        let result = discussion::run(
+            &ReqwestClient::new(),
+            &room,
+            &text,
+            &[],
+            &mut |ev| match ev {
+                discussion::Event::Working(name) => me.working.set(Some(name)),
+                discussion::Event::Said { agent, text } => {
+                    me.push_discussion(Role::Step, &agent, text)
+                }
+                discussion::Event::Woke(name) => {
+                    let found = me
+                        .agents
+                        .peek()
+                        .iter()
+                        .find(|a| a.name == name)
+                        .map(|a| a.id.clone());
+                    if let Some(id) = found {
+                        me.wake_agent(&id);
+                    }
+                    me.push_discussion(
+                        Role::Handoff,
+                        &name,
+                        format!("{name} dibangunkan (lembur 1 jam)"),
+                    );
+                }
+                discussion::Event::Skipped { agent, reason } => me.push_discussion(
+                    Role::Handoff,
+                    &agent,
+                    format!("{agent} tidak bicara: {reason}"),
+                ),
+            },
+        )
+        .await;
+        if let Err(e) = result {
+            self.error.set(Some(format!("Diskusi gagal: {e}")));
+            self.fallback.set(Some(text));
         }
         self.working.set(None);
         self.prompt.set(None);

@@ -11,8 +11,7 @@ use sweeper_core::orchestrator::Decision;
 use sweeper_core::presence::{format_hm, parse_hm, Status};
 use sweeper_core::update::{check, UpdateStatus};
 
-const SCROLL_JS: &str =
-    "var e=document.getElementById('msgs'); if(e){e.scrollTop=e.scrollHeight;}";
+const SCROLL_JS: &str = "var e=document.getElementById('msgs'); if(e){e.scrollTop=e.scrollHeight;}";
 
 #[component]
 pub fn Shell() -> Element {
@@ -20,6 +19,7 @@ pub fn Shell() -> Element {
     let page = *st.page.read();
     let title = match page {
         Page::Chat => "Chat",
+        Page::Discussion => "Diskusi",
         Page::Team => "Tim",
         Page::Reports => "Laporan",
         Page::Settings => "Pengaturan",
@@ -42,6 +42,7 @@ pub fn Shell() -> Element {
                 }
                 match page {
                     Page::Chat => rsx! { ChatView {} },
+                    Page::Discussion => rsx! { DiscussionView {} },
                     Page::Team => rsx! { TeamView {} },
                     Page::Reports => rsx! { ReportsView {} },
                     Page::Settings => rsx! { SettingsView {} },
@@ -79,6 +80,7 @@ fn Sidebar() -> Element {
             button { class: "btn primary wide", onclick: move |_| st.new_chat(), "+ Chat baru" }
             nav {
                 NavItem { icon: "💬", label: "Chat", target: Page::Chat }
+                NavItem { icon: "🗣️", label: "Diskusi", target: Page::Discussion }
                 NavItem { icon: "👥", label: "Tim", target: Page::Team }
                 NavItem { icon: "📄", label: "Laporan", target: Page::Reports }
                 NavItem { icon: "⚙️", label: "Pengaturan", target: Page::Settings }
@@ -179,7 +181,11 @@ fn ChatView() -> Element {
             .collect()
     };
     let busy = *st.busy.read();
-    let working = st.working.read().clone().unwrap_or_else(|| "Leader".to_string());
+    let working = st
+        .working
+        .read()
+        .clone()
+        .unwrap_or_else(|| "Leader".to_string());
     let err = st.error.read().clone();
     let unready = st.precheck();
     let empty = msgs.is_empty();
@@ -272,6 +278,148 @@ fn ChatView() -> Element {
 }
 
 #[component]
+fn DiscussionView() -> Element {
+    let mut st = use_context::<AppState>();
+    let mut input = use_signal(String::new);
+    let msgs = st.discussion.read().clone();
+    let busy = *st.busy.read();
+    let working = st.working.read().clone();
+    let err = st.error.read().clone();
+    let fallback = st.fallback.read().clone();
+    let unready = st.discussion_precheck();
+    let settings = st.settings.read().clone();
+    let team = st.agents.read().clone();
+
+    use_effect(move || {
+        let _ = st.discussion.read().len();
+        let _ = st.busy.read();
+        let _ = document::eval(SCROLL_JS);
+    });
+
+    let mut do_send = move || {
+        let text = input.read().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        if let Some(e) = st.discussion_precheck() {
+            st.error.set(Some(e));
+            return;
+        }
+        input.set(String::new());
+        spawn(async move {
+            st.discuss(text).await;
+        });
+    };
+
+    rsx! {
+        div { class: "chat",
+            div { class: "msgs", id: "msgs",
+                div { class: "card",
+                    p { class: "muted small",
+                        "Semua agen menjawab bergantian, masing-masing dengan provider dan modelnya. Sebut @nama untuk ronde kedua."
+                    }
+                    div { class: "chips",
+                        for a in team.iter() {
+                            {
+                                let (p, m) = a.resolved(&settings);
+                                let model = if m.trim().is_empty() { "model belum diatur" } else { m.as_str() };
+                                let status = st.status_of(a);
+                                rsx! {
+                                    span { key: "{a.id}", class: "chip",
+                                        "{status.emoji()} {a.name} · {p.label()} · {model}"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(why) = unready {
+                        p { class: "muted small", "{why}" }
+                        button { class: "btn", onclick: move |_| st.goto(Page::Settings), "Buka Pengaturan" }
+                    }
+                }
+                for msg in msgs {
+                    div { key: "{msg.id}",
+                        if msg.role == Role::User {
+                            div { class: "row right",
+                                div { class: "bubble me", div { class: "text", "{msg.text}" } }
+                            }
+                        } else if msg.role == Role::Handoff {
+                            div { class: "handoff", "↪ {msg.text}" }
+                        } else {
+                            div { class: "row",
+                                div { class: "bubble",
+                                    div { class: "who", "{msg.agent}" }
+                                    div { class: "text", "{msg.text}" }
+                                }
+                            }
+                        }
+                    }
+                }
+                if busy {
+                    div { class: "row",
+                        div { class: "bubble thinking",
+                            div { class: "who",
+                                "💭 {working.clone().unwrap_or_else(|| \"Agen\".to_string())} sedang mengetik"
+                            }
+                            div { class: "dots", span {} span {} span {} }
+                        }
+                    }
+                }
+            }
+            if let Some(p) = st.prompt.read().clone() {
+                div { class: "banner warn ask",
+                    span { "{p.agent} sedang {p.status.label()}. Bangunkan (lembur 1 jam) atau lewati?" }
+                    div { class: "ask-btns",
+                        button { class: "btn primary", onclick: move |_| st.answer_prompt(Decision::Wake), "Bangunkan" }
+                        button { class: "btn", onclick: move |_| st.answer_prompt(Decision::Skip), "Lewati" }
+                    }
+                }
+            }
+            if let Some(e) = err {
+                div { class: "banner err",
+                    span { "{e}" }
+                    if let Some(q) = fallback {
+                        button {
+                            class: "btn",
+                            onclick: move |_| {
+                                st.goto(Page::Chat);
+                                let q = q.clone();
+                                spawn(async move {
+                                    st.send(q).await;
+                                });
+                            },
+                            "Lanjut di Chat"
+                        }
+                    }
+                    button { class: "icon-btn", onclick: move |_| st.error.set(None), "×" }
+                }
+            }
+            div { class: "composer",
+                textarea {
+                    rows: "1",
+                    placeholder: "Tulis untuk ruang diskusi… (sebut @nama)",
+                    value: "{input}",
+                    oninput: move |e| input.set(e.value()),
+                    onkeydown: move |e| {
+                        if e.key() == Key::Enter && !e.modifiers().shift() {
+                            e.prevent_default();
+                            do_send();
+                        }
+                    },
+                }
+                button {
+                    class: "send",
+                    disabled: busy,
+                    aria_label: "Kirim",
+                    onclick: move |_| do_send(),
+                    "↑"
+                }
+            }
+        }
+    }
+}
+
+#[component]
 fn Avatar(name: String, status: Status, thinking: bool) -> Element {
     let initial: String = name.chars().take(1).collect();
     let (class, badge) = if thinking {
@@ -300,6 +448,7 @@ fn TeamView() -> Element {
     let mut editing = use_signal(|| None::<String>);
     let agents = st.agents.read().clone();
     let open = editing.read().clone();
+    let settings = st.settings.read().clone();
 
     let add = move |_| {
         let id = format!("a{}", platform::now_ms());
@@ -323,6 +472,8 @@ fn TeamView() -> Element {
                     let is_open = open.as_deref() == Some(a.id.as_str());
                     let status = st.status_of(&a);
                     let thinking = *st.busy.read() && st.working.read().as_deref() == Some(a.name.as_str());
+                    let (gp, _) = a.resolved(&settings);
+                    let gmodel = settings.model(gp).to_string();
                     rsx! {
                         div { key: "{a.id}", class: "card",
                             button {
@@ -377,6 +528,46 @@ fn TeamView() -> Element {
                                         move |e| {
                                             let v = e.value();
                                             st.agents.with_mut(|l| if let Some(x) = l.iter_mut().find(|x| x.id == id) { x.prompt = v });
+                                            st.save_agents();
+                                        }
+                                    },
+                                }
+                                label { "Provider (Ikut global = pengaturan di atas)" }
+                                select {
+                                    value: "{a.provider.map(|p| p.id()).unwrap_or(\"global\")}",
+                                    onchange: {
+                                        let id = id.clone();
+                                        move |e| {
+                                            let p = match e.value().as_str() {
+                                                "gemini" => Some(Provider::Gemini),
+                                                "openrouter" => Some(Provider::OpenRouter),
+                                                "ninerouter" => Some(Provider::NineRouter),
+                                                _ => None,
+                                            };
+                                            st.agents.with_mut(|l| if let Some(x) = l.iter_mut().find(|x| x.id == id) { x.provider = p });
+                                            st.save_agents();
+                                        }
+                                    },
+                                    option { value: "global", selected: a.provider.is_none(), "Ikut global" }
+                                    for p in Provider::ALL {
+                                        option {
+                                            key: "{p.id()}",
+                                            value: "{p.id()}",
+                                            selected: a.provider == Some(p),
+                                            "{p.label()}"
+                                        }
+                                    }
+                                }
+                                label { "Model (kosong = ikut global)" }
+                                input {
+                                    spellcheck: false,
+                                    placeholder: "ikut global: {gmodel}",
+                                    value: "{a.model}",
+                                    oninput: {
+                                        let id = id.clone();
+                                        move |e| {
+                                            let v = e.value();
+                                            st.agents.with_mut(|l| if let Some(x) = l.iter_mut().find(|x| x.id == id) { x.model = v });
                                             st.save_agents();
                                         }
                                     },
@@ -449,8 +640,13 @@ fn TeamView() -> Element {
 #[component]
 fn ReportsView() -> Element {
     let mut st = use_context::<AppState>();
-    let mut reports: Vec<Message> =
-        st.messages.read().iter().filter(|m| m.role == Role::Report).cloned().collect();
+    let mut reports: Vec<Message> = st
+        .messages
+        .read()
+        .iter()
+        .filter(|m| m.role == Role::Report)
+        .cloned()
+        .collect();
     reports.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     let selected = *st.selected_report.read();
     let detail = selected.and_then(|id| reports.iter().find(|r| r.id == id).cloned());
@@ -540,7 +736,11 @@ fn SettingsView() -> Element {
             fetch_note.set(None);
             let key = s.api_key(p).to_string();
             let base = s.base_url(p);
-            let b = Backend { provider: p, api_key: &key, base_url: &base };
+            let b = Backend {
+                provider: p,
+                api_key: &key,
+                base_url: &base,
+            };
             let res = list_models(&ReqwestClient::new(), &b, s.free_only).await;
             match res {
                 Ok(list) if list.is_empty() => {
@@ -574,7 +774,10 @@ fn SettingsView() -> Element {
                     upd_note.set(Some((true, format!("Sudah versi terbaru ({VERSION})."))));
                 }
                 Ok(UpdateStatus::Available(r)) => {
-                    upd_note.set(Some((true, format!("Versi {} tersedia (kamu {VERSION}).", r.version))));
+                    upd_note.set(Some((
+                        true,
+                        format!("Versi {} tersedia (kamu {VERSION}).", r.version),
+                    )));
                     upd_apk.set(r.apk_url);
                     upd_page.set(Some(r.page_url));
                 }

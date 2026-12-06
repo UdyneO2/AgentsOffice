@@ -1,6 +1,7 @@
 //! Sweeper core: logika inti tanpa UI. Dipakai oleh app web (WASM) dan APK, dan bisa diuji di host.
 
 pub mod ai;
+pub mod discussion;
 pub mod markdown;
 pub mod model;
 pub mod orchestrator;

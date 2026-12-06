@@ -202,6 +202,12 @@ pub struct Agent {
     /// Dibangunkan di luar jam kerja sampai waktu ini (ms epoch); 0 = tidak.
     #[serde(default)]
     pub woken_until: u64,
+    /// Provider khusus agen ini; `None` berarti ikut pengaturan global.
+    #[serde(default)]
+    pub provider: Option<Provider>,
+    /// Model khusus agen ini; kosong berarti ikut model global untuk provider tadi.
+    #[serde(default)]
+    pub model: String,
 }
 
 fn default_start() -> u16 {
@@ -225,6 +231,8 @@ impl Agent {
             start_min: default_start(),
             end_min: default_end(),
             woken_until: 0,
+            provider: None,
+            model: String::new(),
         }
     }
 
@@ -238,7 +246,21 @@ impl Agent {
             start_min: default_start(),
             end_min: default_end(),
             woken_until: 0,
+            provider: None,
+            model: String::new(),
         }
+    }
+
+    /// Provider dan model yang benar-benar dipakai: milik agen bila diisi,
+    /// selain itu mengikuti pengaturan global.
+    pub fn resolved(&self, settings: &Settings) -> (Provider, String) {
+        let provider = self.provider.unwrap_or(settings.provider);
+        let model = if self.model.trim().is_empty() {
+            settings.model(provider).to_string()
+        } else {
+            self.model.trim().to_string()
+        };
+        (provider, model)
     }
 }
 
@@ -333,6 +355,30 @@ mod tests {
         assert_eq!(turns.len(), 2);
         assert_eq!(turns[0], Turn::user("tanya"));
         assert_eq!(turns[1].role, TurnRole::Assistant);
+    }
+
+    #[test]
+    fn agent_resolves_own_provider_and_model() {
+        let mut s = Settings::default();
+        s.provider = Provider::OpenRouter;
+        s.config_mut(Provider::OpenRouter).model = "global-or".into();
+        s.config_mut(Provider::Gemini).model = "global-gem".into();
+
+        let mut a = Agent::member("w", "Writer", "r", "p");
+        assert_eq!(a.resolved(&s), (Provider::OpenRouter, "global-or".into()));
+        a.provider = Some(Provider::Gemini);
+        assert_eq!(a.resolved(&s), (Provider::Gemini, "global-gem".into()));
+        a.model = "  gemini-2.0-flash ".into();
+        assert_eq!(a.resolved(&s), (Provider::Gemini, "gemini-2.0-flash".into()));
+    }
+
+    #[test]
+    fn agent_tolerates_old_json_without_provider_fields() {
+        let old = r#"{"id":"w","name":"Writer","role":"r","prompt":"p","is_leader":false}"#;
+        let a: Agent = serde_json::from_str(old).unwrap();
+        assert_eq!(a.provider, None);
+        assert!(a.model.is_empty());
+        assert_eq!(a.start_min, 8 * 60);
     }
 
     #[test]

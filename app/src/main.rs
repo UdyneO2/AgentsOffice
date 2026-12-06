@@ -19,6 +19,8 @@ fn App() -> Element {
         settings: use_signal(Settings::default),
         chats: use_signal(Vec::new),
         messages: use_signal(Vec::new),
+        discussion: use_signal(Vec::new),
+        fallback: use_signal(|| None),
         agents: use_signal(sweeper_core::model::default_team),
         working: use_signal(|| None),
         tz_offset: use_signal(|| 420),
@@ -43,6 +45,7 @@ fn App() -> Element {
             st.settings.set(l.settings);
             st.chats.set(l.chats);
             st.messages.set(l.messages);
+            st.discussion.set(l.discussion);
             st.agents.set(l.agents);
             st.tz_offset.set(l.tz_offset);
             st.next_id.set(l.next_id);

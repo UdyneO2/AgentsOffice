@@ -101,7 +101,12 @@ async fn ask<C: HttpClient>(
                 *index = i;
                 return Ok(reply);
             }
-            Err(e) if e.should_try_next() => last = Some(e),
+            Err(e) if e.should_try_next() => {
+                if matches!(e, AiError::Http { code: 429, .. }) {
+                    ai::backoff_sleep(i);
+                }
+                last = Some(e);
+            }
             Err(e) => return Err(e),
         }
     }

@@ -446,6 +446,19 @@ pub async fn chat<C: HttpClient>(
 }
 
 /// Mencoba model satu per satu; mengembalikan (model yang menjawab, jawaban).
+/// Jeda bertahap (backoff) khusus HTTP 429 agar tidak membanjiri provider.
+pub fn backoff_sleep(attempt: usize) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let ms = 200u64.saturating_mul(1u64 << attempt.min(3));
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = attempt;
+    }
+}
+
 pub async fn chat_with_fallback<C: HttpClient>(
     client: &C,
     b: &Backend<'_>,
@@ -454,10 +467,15 @@ pub async fn chat_with_fallback<C: HttpClient>(
     turns: &[Turn],
 ) -> Result<(String, String), AiError> {
     let mut last = None;
-    for model in models {
+    for (i, model) in models.iter().enumerate() {
         match chat(client, b, model, system, turns).await {
             Ok(reply) => return Ok((model.clone(), reply)),
-            Err(e) if e.should_try_next() => last = Some(e),
+            Err(e) if e.should_try_next() => {
+                if matches!(e, AiError::Http { code: 429, .. }) {
+                    backoff_sleep(i);
+                }
+                last = Some(e);
+            }
             Err(e) => return Err(e),
         }
     }

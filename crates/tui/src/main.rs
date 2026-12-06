@@ -1,0 +1,228 @@
+//! `sweeper` — Mode Code di terminal Termux.
+//!
+//! Perintah:
+//! - `sweeper` (atau `sweeper --root DIR`) menjalankan TUI di folder proyek.
+//! - `sweeper init` membuat `~/.config/sweeper/config.json` (0600).
+//! - `sweeper config` menampilkan path dan isi config tanpa API key.
+
+mod app;
+mod approver;
+mod backup;
+mod config;
+mod diff;
+mod toolbox;
+mod ui;
+mod workspace;
+
+use app::App;
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::execute;
+use crossterm::terminal::{
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+};
+use ratatui::backend::CrosstermBackend;
+use ratatui::Terminal;
+use std::io::{self, Stdout};
+use std::path::PathBuf;
+use std::time::Duration;
+use sweeper_core::tools::Decision;
+
+const HELP: &str = "\
+sweeper — Mode Code di terminal
+
+Pemakaian:
+  sweeper [--root DIR]   buka TUI di folder proyek (bawaan: folder saat ini)
+  sweeper init           buat config 0600 di ~/.config/sweeper/config.json
+  sweeper config         tampilkan path dan isi config (API key disamarkan)
+
+Env yang menimpa API key:
+  SWEEPER_GEMINI_KEY, SWEEPER_OPENROUTER_KEY, SWEEPER_NINEROUTER_KEY
+
+Di dalam TUI:
+  Enter kirim, PageUp/PageDown gulir, Ctrl+C keluar.
+  Perubahan berkas dan perintah shell dikonfirmasi:
+  y setujui, a setujui semua sisanya, n tolak.
+  /undo mengembalikan perubahan berkas terakhir dari .sweeper/backup.";
+
+fn main() -> io::Result<()> {
+    let mut root = String::new();
+    let mut command: Option<String> = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "init" | "config" => command = Some(arg),
+            "--root" => root = args.next().unwrap_or_default(),
+            "-h" | "--help" => {
+                println!("{HELP}");
+                return Ok(());
+            }
+            other => {
+                eprintln!("argumen tidak dikenal: {other}\n\n{HELP}");
+                std::process::exit(2);
+            }
+        }
+    }
+
+    let mut cfg = match config::Config::load() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+
+    match command.as_deref() {
+        Some("init") => return init(&mut cfg),
+        Some("config") => return show_config(&cfg),
+        _ => {}
+    }
+
+    if !root.trim().is_empty() {
+        cfg.root = root;
+    }
+    let dir = if cfg.root.trim().is_empty() {
+        std::env::current_dir()?
+    } else {
+        PathBuf::from(cfg.root.trim())
+    };
+    let dir = match dir.canonicalize() {
+        Ok(d) if d.is_dir() => d,
+        _ => {
+            eprintln!("folder proyek tidak ditemukan: {}", dir.display());
+            std::process::exit(1);
+        }
+    };
+    cfg.root = dir.display().to_string();
+    run(cfg)
+}
+
+fn init(cfg: &mut config::Config) -> io::Result<()> {
+    let path = config::config_path();
+    if path.exists() {
+        println!("Config sudah ada: {}", path.display());
+        println!("Tidak ditimpa. Sunting langsung berkasnya.");
+        return Ok(());
+    }
+    match cfg.save() {
+        Ok(path) => {
+            println!("Config dibuat: {}", path.display());
+            println!("Isi provider, model, dan api_key, lalu jalankan `sweeper`.");
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+    Ok(())
+}
+
+fn show_config(cfg: &config::Config) -> io::Result<()> {
+    let path = config::config_path();
+    println!("Path: {}", path.display());
+    if !path.exists() {
+        println!("Belum ada; jalankan `sweeper init`.");
+        return Ok(());
+    }
+    let key = cfg.api_key();
+    let key_state = if key.is_empty() {
+        "kosong".to_string()
+    } else {
+        format!("terisi ({} karakter)", key.chars().count())
+    };
+    println!("provider: {}", cfg.provider.id());
+    println!(
+        "model: {}",
+        if cfg.model.is_empty() {
+            "(kosong)"
+        } else {
+            &cfg.model
+        }
+    );
+    println!("base_url: {}", cfg.base_url());
+    println!("api_key: {key_state}");
+    println!(
+        "root: {}",
+        if cfg.root.is_empty() {
+            "(folder saat ini)"
+        } else {
+            &cfg.root
+        }
+    );
+    Ok(())
+}
+
+fn setup_terminal() -> io::Result<Terminal<CrosstermBackend<Stdout>>> {
+    enable_raw_mode()?;
+    let mut out = io::stdout();
+    execute!(out, EnterAlternateScreen)?;
+    Terminal::new(CrosstermBackend::new(out))
+}
+
+fn restore_terminal() -> io::Result<()> {
+    disable_raw_mode()?;
+    execute!(io::stdout(), LeaveAlternateScreen)?;
+    Ok(())
+}
+
+fn run(cfg: config::Config) -> io::Result<()> {
+    let mut terminal = setup_terminal()?;
+    let mut app = App::new(cfg);
+    let result = event_loop(&mut terminal, &mut app);
+    let restored = restore_terminal();
+    result.and(restored)
+}
+
+fn event_loop(terminal: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut App) -> io::Result<()> {
+    loop {
+        terminal.draw(|f| ui::draw(f, app))?;
+        app.poll();
+        if app.quit {
+            return Ok(());
+        }
+        if !event::poll(Duration::from_millis(100))? {
+            continue;
+        }
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        handle_key(app, key);
+    }
+}
+
+fn handle_key(app: &mut App, key: KeyEvent) {
+    if key.modifiers.contains(KeyModifiers::CONTROL)
+        && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('q'))
+    {
+        app.quit = true;
+        return;
+    }
+    if app.ask.is_some() {
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                app.answer(Decision::Approve)
+            }
+            KeyCode::Char('a') | KeyCode::Char('A') => app.answer(Decision::AllowSession),
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => app.answer(Decision::Deny),
+            KeyCode::PageUp => app.scroll = app.scroll.saturating_sub(10),
+            KeyCode::PageDown => app.scroll = app.scroll.saturating_add(10),
+            _ => {}
+        }
+        return;
+    }
+    match key.code {
+        KeyCode::Esc => app.quit = true,
+        KeyCode::Enter => app.submit(),
+        KeyCode::Backspace => {
+            app.input.pop();
+        }
+        KeyCode::Char(c) => app.input.push(c),
+        KeyCode::Up => app.scroll = app.scroll.saturating_sub(1),
+        KeyCode::Down => app.scroll = app.scroll.saturating_add(1),
+        KeyCode::PageUp => app.scroll = app.scroll.saturating_sub(10),
+        KeyCode::PageDown => app.scroll = app.scroll.saturating_add(10),
+        _ => {}
+    }
+}
